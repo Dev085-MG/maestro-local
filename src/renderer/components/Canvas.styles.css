@@ -1,0 +1,263 @@
+.canvas-container {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+}
+
+.react-flow {
+  width: 100%;
+  flex: 1;
+  background: 
+    repeating-linear-gradient(0deg, transparent, transparent 19px, rgba(107, 114, 148, 0.08) 19px, rgba(107, 114, 148, 0.08) 20px),
+    repeating-linear-gradient(90deg, transparent, transparent 19px, rgba(107, 114, 148, 0.08) 19px, rgba(107, 114, 148, 0.08) 20px),
+    #0d0f17;
+  background-attachment: local, local, fixed;
+}
+
+.canvas-zoom-display {
+  position: absolute;
+  top: 60px;
+  left: 60px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  background: #1a1e29;
+  border: 1px solid #2b3242;
+  border-radius: 6px;
+  padding: 6px 10px;
+  z-index: 10;
+  pointer-events: auto;
+}
+
+.zoom-label {
+  color: #b4bdd0;
+  font-size: 13px;
+  font-weight: 500;
+  min-width: 45px;
+  text-align: center;
+}
+
+.zoom-buttons {
+  display: flex;
+  gap: 4px;
+}
+
+.zoom-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  background: #242937;
+  border: 1px solid #32394a;
+  border-radius: 4px;
+  color: #b4bdd0;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: all 0.15s ease-out;
+}
+
+.zoom-btn:hover:not(:disabled) {
+  background: #2d3240;
+  border-color: #3b4557;
+  color: #d8dce7;
+}
+
+.zoom-btn:active:not(:disabled) {
+  background: #1f2430;
+  border-color: #2b3242;
+}
+
+.zoom-btn.fit {
+  font-size: 11px;
+}
+
+.zoom-btn:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+/* React Flow Controls positioning */
+.react-flow__controls {
+  position: absolute;
+  bottom: 90px;
+  left: 16px;
+  top: auto;
+}
+
+/* React Flow MiniMap positioning */
+.react-flow__minimap {
+  position: absolute;
+  bottom: 20px;
+  right: 20px;
+  background: #12151d;
+  border: 1px solid #2b3242;
+  border-radius: 6px;
+}
+
+/* Edge styling for dashed curved edges */
+.react-flow__edge-path {
+  stroke: #7c6cf0;
+  stroke-width: 2.2;
+  stroke-dasharray: 6 4;
+  fill: none;
+}
+
+.react-flow__edge.selected .react-flow__edge-path,
+.react-flow__edge:focus .react-flow__edge-path,
+.react-flow__edge:focus-visible .react-flow__edge-path {
+  stroke: #a78bfa;
+  stroke-width: 2.6;
+}
+
+.edge-active .react-flow__edge-path,
+.react-flow__edge.edge-active .react-flow__edge-path {
+  stroke: #a78bfa;
+  stroke-dasharray: 6 4;
+  animation: edge-pulse 1.2s ease-in-out infinite;
+}
+
+@keyframes edge-pulse {
+  0%, 100% {
+    stroke: #60a5fa;
+    stroke-width: 2.2;
+    opacity: 1;
+  }
+  50% {
+    stroke: #3b82f6;
+    stroke-width: 2.6;
+    opacity: 0.7;
+  }
+}
+
+/* Node animations */
+@keyframes fadeIn {
+  from {
+    opacity: 0;
+    transform: scale(0.95);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+@keyframes slideUp {
+  from {
+    opacity: 1;
+    transform: translateY(0);
+  }
+  to {
+    opacity: 0;
+    transform: translateY(-8px);
+  }
+}
+
+/* Terminal node styling with polish */
+.react-flow__node-terminal {
+  animation: fadeIn 0.3s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.react-flow__node-terminal.removing {
+  animation: slideUp 0.2s ease-out forwards;
+}
+
+.react-flow__node-terminal {
+  box-shadow: 
+    0 4px 12px rgba(0, 0, 0, 0.3),
+    0 2px 8px rgba(0, 0, 0, 0.2);
+  transition: box-shadow 200ms ease-out, transform 200ms ease-out;
+}
+
+.react-flow__node-terminal:hover {
+  box-shadow: 
+    0 8px 24px rgba(0, 0, 0, 0.4),
+    0 4px 12px rgba(139, 92, 246, 0.25),
+    inset 0 0 1px rgba(139, 92, 246, 0.2);
+  transform: translateY(-2px);
+}
+
+.react-flow__node-terminal.selected {
+  box-shadow: 
+    0 0 0 2px rgba(139, 92, 246, 0.6),
+    0 8px 28px rgba(139, 92, 246, 0.25),
+    0 4px 12px rgba(0, 0, 0, 0.4);
+}
+
+.sticky-note-node {
+  background: transparent;
+  border-radius: 8px;
+  width: 100%;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.sticky-note-container {
+  width: 100%;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  padding: 12px;
+  border-radius: 8px;
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.3);
+  transition: transform 0.2s ease, box-shadow 0.2s ease;
+}
+
+.sticky-note-node.selected .sticky-note-container {
+  box-shadow: 0 0 0 2px #3b82f6, 0 8px 24px rgba(0, 0, 0, 0.4);
+}
+
+.sticky-note-header {
+  display: flex;
+  justify-content: flex-end;
+  margin-bottom: 8px;
+  opacity: 0.3;
+  transition: opacity 0.2s ease;
+}
+
+.sticky-note-container:hover .sticky-note-header {
+  opacity: 1;
+}
+
+.color-picker {
+  display: flex;
+  gap: 4px;
+}
+
+.color-btn {
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  cursor: pointer;
+  border: 1px solid rgba(0,0,0,0.15);
+  padding: 0;
+}
+
+.color-btn.active {
+  box-shadow: 0 0 0 2px rgba(0,0,0,0.2);
+}
+
+.sticky-note-text {
+  flex: 1;
+  font-family: var(--font-sans);
+  font-size: 14px;
+  overflow-y: auto;
+  word-break: break-word;
+  cursor: text;
+  line-height: 1.5;
+}
+
+.sticky-note-text.editing {
+  background: rgba(255, 255, 255, 0.2);
+}
+
+.sticky-note-text:focus {
+  outline: none;
+}
+

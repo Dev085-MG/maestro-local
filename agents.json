@@ -1,0 +1,62 @@
+[
+  {
+    "name": "Shell",
+    "command": "",
+    "args": [],
+    "pasteMode": "plain",
+    "enterDelayMs": 60,
+    "enterKey": "\r",
+    "prefixTemplate": "# [Mensagem de {from}]: {message}",
+    "initInstruction": ""
+  },
+  {
+    "name": "Claude Code",
+    "command": "claude",
+    "args": [],
+    "pasteMode": "bracketed",
+    "enterDelayMs": 220,
+    "enterKey": "\r",
+    "prefixTemplate": "[Mensagem de {from}]: {message}",
+    "initInstruction": "Voce esta rodando no Maestro local com o nome '{self}'. Agentes conectados a voce: {peers}. Para enviar tarefa ou resposta a um agente conectado, execute no terminal: enviar <destino> \"<mensagem>\". Para listar destinos conectados: enviar --list. Apos enviar uma mensagem, aguarde a resposta sem entrar em loop."
+  },
+  {
+    "name": "Codex",
+    "command": "codex",
+    "args": [],
+    "pasteMode": "bracketed",
+    "enterDelayMs": 220,
+    "enterKey": "\r",
+    "prefixTemplate": "[Mensagem de {from}]: {message}",
+    "initInstruction": "Voce esta rodando no Maestro local com o nome '{self}'. Agentes conectados a voce: {peers}. Para enviar tarefa ou resposta a um agente conectado, execute no terminal: enviar <destino> \"<mensagem>\". Para listar destinos conectados: enviar --list. Apos enviar uma mensagem, aguarde a resposta sem entrar em loop."
+  },
+  {
+    "name": "OpenCode",
+    "command": "opencode",
+    "args": [],
+    "pasteMode": "bracketed",
+    "enterDelayMs": 250,
+    "enterKey": "\r",
+    "prefixTemplate": "[Mensagem de {from}]: {message}",
+    "initInstruction": "Voce esta rodando no Maestro local com o nome '{self}'. Agentes conectados a voce: {peers}. Para enviar tarefa ou resposta a um agente conectado, execute no terminal: enviar <destino> \"<mensagem>\". Para listar destinos conectados: enviar --list. Apos enviar uma mensagem, aguarde a resposta sem entrar em loop."
+  },
+  {
+    "name": "Agy",
+    "command": "agy",
+    "args": [],
+    "pasteMode": "bracketed",
+    "enterDelayMs": 250,
+    "enterKey": "\r",
+    "prefixTemplate": "[Mensagem de {from}]: {message}",
+    "initInstruction": "Voce esta rodando no Maestro local com o nome '{self}'. Agentes conectados a voce: {peers}. Para enviar tarefa ou resposta a um agente conectado, execute no terminal: enviar <destino> \"<mensagem>\". Para listar destinos conectados: enviar --list. Apos enviar uma mensagem, aguarde a resposta sem entrar em loop."
+  },
+  {
+    "name": "Freebuff",
+    "command": "freebuff",
+    "args": [],
+    "pasteMode": "bracketed",
+    "enterDelayMs": 250,
+    "enterKey": "\r",
+    "prefixTemplate": "[Mensagem de {from}]: {message}",
+    "initInstruction": "Voce esta rodando no Maestro local com o nome '{self}'. Agentes conectados a voce: {peers}. Para enviar tarefa ou resposta a um agente conectado, execute no terminal: enviar <destino> \"<mensagem>\". Para listar destinos conectados: enviar --list. Apos enviar uma mensagem, aguarde a resposta sem entrar em loop."
+  }
+]

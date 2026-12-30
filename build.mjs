@@ -1,0 +1,102 @@
+import esbuild from 'esbuild';
+import fs from 'fs';
+import path from 'path';
+import { fileURLToPath } from 'url';
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const outDir = path.join(__dirname, 'dist');
+fs.mkdirSync(path.join(outDir, 'main'), { recursive: true });
+fs.mkdirSync(path.join(outDir, 'renderer'), { recursive: true });
+
+async function verifyResources() {
+  const requiredFiles = ['bin/enviar.js', 'bin/enviar', 'agents.json'];
+  for (const file of requiredFiles) {
+    const fullPath = path.join(__dirname, file);
+    if (!fs.existsSync(fullPath)) {
+      throw new Error(`Missing required resource: ${file}`);
+    }
+  }
+}
+
+async function verifyBuild() {
+  const main = path.join(outDir, 'main/main.js');
+  const renderer = path.join(outDir, 'renderer/renderer.js');
+  const html = path.join(outDir, 'renderer/index.html');
+
+  for (const file of [main, renderer, html]) {
+    if (!fs.existsSync(file)) {
+      throw new Error(`Build verification failed: ${file} not found`);
+    }
+  }
+}
+
+async function build() {
+  const isDev = process.env.NODE_ENV !== 'production';
+
+  // Pre-build: ensure required resources exist before compiling
+  await verifyResources();
+
+  // 1. Main process (CommonJS, Node/Electron)
+  await esbuild.build({
+    entryPoints: [
+      path.join(__dirname, 'src/main/main.ts'),
+      path.join(__dirname, 'src/main/preload.ts'),
+    ],
+    outdir: path.join(outDir, 'main'),
+    bundle: true,
+    platform: 'node',
+    format: 'cjs',
+    target: 'node22',
+    sourcemap: isDev,
+    minify: !isDev,
+    external: ['electron', 'node-pty'],
+  });
+
+  // 2. Renderer process (Browser bundle + CSS)
+  await esbuild.build({
+    entryPoints: [path.join(__dirname, 'src/renderer/index.tsx')],
+    outfile: path.join(outDir, 'renderer/renderer.js'),
+    bundle: true,
+    platform: 'browser',
+    format: 'iife',
+    target: 'chrome130',
+    sourcemap: isDev,
+    minify: !isDev,
+    loader: {
+      '.css': 'css',
+      '.woff': 'dataurl',
+      '.woff2': 'dataurl',
+      '.ttf': 'dataurl',
+      '.svg': 'dataurl',
+    },
+  });
+
+  // 3. Copy renderer HTML
+  fs.copyFileSync(
+    path.join(__dirname, 'src/renderer/index.html'),
+    path.join(outDir, 'renderer/index.html')
+  );
+
+  // 4. Ensure Linux enviar wrapper has executable permissions where supported
+  if (process.platform !== 'win32') {
+    try {
+      fs.chmodSync(path.join(__dirname, 'bin/enviar'), 0o755);
+    } catch {
+      // ignore
+    }
+  }
+
+  console.log(`✅ Build concluido em dist/ (${isDev ? 'dev' : 'production'})`);
+}
+
+build()
+  .then(() => verifyResources())
+  .then(() => verifyBuild())
+  .catch(err => {
+    console.error('❌ Build failed:', {
+      message: err?.message || String(err),
+      location: err?.location || 'unknown',
+      notes: err?.notes || [],
+    });
+    process.exit(1);
+  });
