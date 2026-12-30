@@ -90,13 +90,12 @@ export class PtyManager {
 
     if (process.platform === 'win32') {
       // Copy enviar.js next to ctx.json so the .cmd only references %~dp0.
-      // cmd.exe reads batch files using the active codepage, so literal UTF-8
-      // paths containing accents (e.g. "Memória") get mangled into MODULE_NOT_FOUND.
-      // BOM + chcp 65001 handles any accented path in nodeExec itself.
+      // cmd.exe does not strip a UTF-8 BOM (it breaks "@echo off" as "'´╗┐@echo'"),
+      // so keep line 1 pure ASCII and switch to UTF-8 via chcp 65001 before nodeExec.
       const localEnviar = path.join(dir, 'enviar.js');
       fs.copyFileSync(enviarJs, localEnviar);
       const cmdContent = [
-        '\uFEFF@echo off',
+        '@echo off',
         'chcp 65001 >nul',
         'setlocal',
         'set "ELECTRON_RUN_AS_NODE=1"',
