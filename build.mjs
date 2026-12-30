@@ -30,7 +30,7 @@ async function verifyBuild() {
 }
 
 async function build() {
-  const isDev = process.env.NODE_ENV !== 'production';
+  const isDev = !process.argv.includes('--prod') && process.env.NODE_ENV !== 'production';
 
   // Clean dist/ first so production builds never inherit stale dev .map files
   fs.rmSync(outDir, { recursive: true, force: true });

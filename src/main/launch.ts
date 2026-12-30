@@ -32,12 +32,15 @@ function isExecutableFile(candidate: string, platform: NodeJS.Platform): boolean
     fs.accessSync(candidate, fs.constants.X_OK);
     return true;
   } catch (err) {
-    logger.debug('Executable probe failed, treating candidate as not executable', {
-      operation: 'isExecutableFile',
-      path: candidate,
-      platform,
-      error: err instanceof Error ? err.message : String(err),
-    });
+    const code = (err as NodeJS.ErrnoException)?.code;
+    if (code !== 'ENOENT' && code !== 'ENOTDIR') {
+      logger.debug('Executable probe failed, treating candidate as not executable', {
+        operation: 'isExecutableFile',
+        path: candidate,
+        platform,
+        error: err instanceof Error ? err.message : String(err),
+      });
+    }
     return false;
   }
 }
