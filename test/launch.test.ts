@@ -10,6 +10,7 @@ import {
   injectPathEnv,
   resolveExecutable,
   resolveLaunch,
+  validateCwd,
 } from '../src/main/launch';
 
 export function runLaunchTests() {
@@ -54,6 +55,20 @@ export function runLaunchTests() {
 
     // Direct path resolution
     assert.strictEqual(resolveExecutable(fakeCmd, 'win32', {}, tmpDir), fakeCmd);
+
+    // cwd validation: existing dir resolves absolute; anything else is rejected
+    assert.strictEqual(validateCwd(tmpDir), path.resolve(tmpDir));
+    assert.strictEqual(validateCwd('.'), process.cwd());
+    assert.throws(
+      () => validateCwd(path.join(tmpDir, 'nao-existe')),
+      /Invalid cwd: directory does not exist/
+    );
+    assert.throws(() => validateCwd(fakeCmd), /Invalid cwd: not a directory/);
+    assert.throws(() => validateCwd(''), /Invalid cwd/);
+    assert.throws(
+      () => resolveLaunch('claude', [], 'win32', {}, tmpDir, path.join(tmpDir, 'nope')),
+      /Invalid cwd: directory does not exist/
+    );
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }

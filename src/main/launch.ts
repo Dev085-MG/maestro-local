@@ -23,7 +23,9 @@ function getEnvValue(env: NodeJS.ProcessEnv, key: string): string | undefined {
 
 function isExecutableFile(candidate: string, platform: NodeJS.Platform): boolean {
   try {
-    const stat = fs.statSync(candidate);
+    const stat = fs.lstatSync(candidate);
+    // Reject symlinks on POSIX; Windows shims/junctions commonly rely on them.
+    if (stat.isSymbolicLink() && platform !== 'win32') return false;
     if (!stat.isFile()) return false;
     if (platform === 'win32') return true;
     fs.accessSync(candidate, fs.constants.X_OK);
@@ -31,6 +33,24 @@ function isExecutableFile(candidate: string, platform: NodeJS.Platform): boolean
   } catch {
     return false;
   }
+}
+
+// Resolve cwd to an absolute path and reject anything that is not an existing directory.
+export function validateCwd(cwd: string, homeDir = os.homedir()): string {
+  if (typeof cwd !== 'string' || !cwd.trim()) {
+    throw new Error('Invalid cwd: expected a non-empty directory path.');
+  }
+  const resolved = path.resolve(expandHome(cwd.trim(), homeDir));
+  let stat: fs.Stats;
+  try {
+    stat = fs.statSync(resolved);
+  } catch {
+    throw new Error(`Invalid cwd: directory does not exist: ${resolved}`);
+  }
+  if (!stat.isDirectory()) {
+    throw new Error(`Invalid cwd: not a directory: ${resolved}`);
+  }
+  return resolved;
 }
 
 export function resolveExecutable(
@@ -129,8 +149,10 @@ export function resolveLaunch(
   args: string[] = [],
   platform: NodeJS.Platform = process.platform,
   env: NodeJS.ProcessEnv = process.env,
-  homeDir = os.homedir()
+  homeDir = os.homedir(),
+  cwd?: string
 ): [string, string[]] {
+  if (cwd !== undefined) validateCwd(cwd, homeDir);
   const trimmed = (command || '').trim();
   if (platform === 'win32') {
     if (!trimmed) return ['powershell.exe', ['-NoLogo']];

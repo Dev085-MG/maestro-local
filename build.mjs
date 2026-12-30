@@ -20,10 +20,11 @@ async function verifyResources() {
 
 async function verifyBuild() {
   const main = path.join(outDir, 'main/main.js');
+  const preload = path.join(outDir, 'main/preload.js');
   const renderer = path.join(outDir, 'renderer/renderer.js');
   const html = path.join(outDir, 'renderer/index.html');
 
-  for (const file of [main, renderer, html]) {
+  for (const file of [main, preload, renderer, html]) {
     if (!fs.existsSync(file)) {
       throw new Error(`Build verification failed: ${file} not found`);
     }

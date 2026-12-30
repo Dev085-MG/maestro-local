@@ -2,10 +2,11 @@ import crypto from 'crypto';
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
-import type { IPty } from 'node-pty';
+import type { IDisposable, IPty } from 'node-pty';
 import * as pty from 'node-pty';
 import type { AgentProfile, PasteMode } from '../shared/types';
-import { formatDeliveryPayload, injectPathEnv, resolveLaunch } from './launch';
+import { formatDeliveryPayload, injectPathEnv, resolveLaunch, validateCwd } from './launch';
+import { logger } from '../shared/logger';
 
 const MAX_BUFFER_CHARS = 65536;
 
@@ -33,6 +34,7 @@ interface PtySession {
   label: string;
   profile: AgentProfile;
   process: IPty;
+  listeners: IDisposable[];
   buffer: string;
   exited: boolean;
   shimDir?: string;
@@ -171,7 +173,18 @@ export class PtyManager {
         ? opts.commandOverride.trim()
         : opts.profile.command;
     const args = opts.profile.args || [];
-    const cwd = fs.existsSync(opts.cwd) ? opts.cwd : os.homedir();
+    let cwd: string;
+    try {
+      cwd = validateCwd(opts.cwd);
+    } catch (err: any) {
+      // Saved workspaces may point at folders that no longer exist; fall back instead of failing the spawn.
+      logger.warn('Invalid terminal cwd, falling back to home directory', {
+        nodeId: opts.nodeId,
+        cwd: opts.cwd,
+        error: err?.message || String(err),
+      });
+      cwd = os.homedir();
+    }
     const cols = Math.max(20, Math.floor(opts.cols || 80));
     const rows = Math.max(5, Math.floor(opts.rows || 24));
 
@@ -198,32 +211,35 @@ export class PtyManager {
         label: opts.label,
         profile: opts.profile,
         process: proc,
+        listeners: [],
         buffer: '',
         exited: false,
         shimDir,
       };
       this.sessions.set(opts.nodeId, session);
 
-      proc.onData(data => {
+      session.listeners.push(proc.onData(data => {
         if (this.sessions.get(opts.nodeId) !== session) return;
         session.buffer += data;
         if (session.buffer.length > MAX_BUFFER_CHARS) {
           session.buffer = session.buffer.slice(-MAX_BUFFER_CHARS);
         }
         this.onData(opts.nodeId, data);
-      });
+      }));
 
-      proc.onExit(({ exitCode }) => {
+      session.listeners.push(proc.onExit(({ exitCode }) => {
         if (this.sessions.get(opts.nodeId) !== session) return;
         session.exited = true;
+        this.releaseSessionResources(session);
         const msg = `\r\n[processo encerrado, codigo ${exitCode}]\r\n`;
         session.buffer += msg;
         this.onData(opts.nodeId, msg);
         this.onExit(opts.nodeId, exitCode);
-      });
+      }));
 
       return { ok: true };
     } catch (err: any) {
+      this.kill(opts.nodeId);
       this.removeShimDir(shimDir);
       return { ok: false, error: err?.message || String(err) };
     }
@@ -290,11 +306,17 @@ export class PtyManager {
     }
   }
 
+  private releaseSessionResources(session: PtySession): void {
+    for (const listener of session.listeners.splice(0)) listener.dispose();
+    this.removeShimDir(session.shimDir);
+    session.shimDir = undefined;
+  }
+
   kill(nodeId: string): void {
     const session = this.sessions.get(nodeId);
     if (!session) return;
     this.sessions.delete(nodeId);
-    this.removeShimDir(session.shimDir);
+    this.releaseSessionResources(session);
     if (!session.exited) {
       session.exited = true;
       try {

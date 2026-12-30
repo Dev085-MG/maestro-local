@@ -1,41 +1,87 @@
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
-import type { AgentProfile, WorkspaceState } from '../shared/types';
+import type {
+  AgentProfile,
+  PersistedEdge,
+  PersistedNode,
+  WorkspaceBranch,
+  WorkspaceState,
+} from '../shared/types';
 import { DEFAULT_MAX_CONSECUTIVE_MESSAGES, WORKSPACES_DIR } from '../shared/config';
+import { logger } from '../shared/logger';
 
 /**
  * Type guards and validators for safe deserialization
  */
 
-function isValidAgentProfile(item: any): item is AgentProfile {
-  return (
-    item &&
-    typeof item.name === 'string' &&
-    typeof item.command === 'string'
-  );
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
-function isValidNode(item: any, defaultCwd: string): any {
-  if (!item || typeof item.id !== 'string') return null;
-  return {
-    id: String(item.id),
-    label: String(item.label || item.agentName || 'Terminal'),
-    agentName: String(item.agentName || 'Shell'),
+function finiteNumber(value: unknown): number | undefined {
+  return typeof value === 'number' && Number.isFinite(value) ? value : undefined;
+}
+
+function stringOr(value: unknown, fallback: string): string {
+  return typeof value === 'string' && value ? value : fallback;
+}
+
+// Returns null when the entry is not a usable AgentProfile; unknown fields are dropped.
+function parseAgentProfile(item: unknown): AgentProfile | null {
+  if (!isRecord(item)) return null;
+  if (typeof item.name !== 'string' || typeof item.command !== 'string') return null;
+  const profile: AgentProfile = { name: item.name, command: item.command };
+  if (Array.isArray(item.args) && item.args.every(a => typeof a === 'string')) {
+    profile.args = item.args as string[];
+  }
+  if (item.pasteMode === 'plain' || item.pasteMode === 'bracketed') {
+    profile.pasteMode = item.pasteMode;
+  }
+  const enterDelayMs = finiteNumber(item.enterDelayMs);
+  if (enterDelayMs !== undefined) profile.enterDelayMs = enterDelayMs;
+  if (typeof item.enterKey === 'string') profile.enterKey = item.enterKey;
+  if (typeof item.prefixTemplate === 'string') profile.prefixTemplate = item.prefixTemplate;
+  if (typeof item.initInstruction === 'string') profile.initInstruction = item.initInstruction;
+  return profile;
+}
+
+// Returns null when the raw value is not a non-empty list of valid profiles.
+function parseAgents(raw: unknown): AgentProfile[] | null {
+  if (!Array.isArray(raw)) return null;
+  const agents = raw
+    .map(parseAgentProfile)
+    .filter((a): a is AgentProfile => a !== null);
+  return agents.length > 0 ? agents : null;
+}
+
+function parseNode(item: unknown, defaultCwd: string): PersistedNode | null {
+  if (!isRecord(item) || typeof item.id !== 'string') return null;
+  const agentName = stringOr(item.agentName, 'Shell');
+  const width = finiteNumber(item.width);
+  const height = finiteNumber(item.height);
+  const node: PersistedNode = {
+    id: item.id,
+    label: stringOr(item.label, stringOr(item.agentName, 'Terminal')),
+    agentName,
     cwd: typeof item.cwd === 'string' && item.cwd.trim() ? item.cwd : defaultCwd,
-    x: typeof item.x === 'number' && Number.isFinite(item.x) ? item.x : 60,
-    y: typeof item.y === 'number' && Number.isFinite(item.y) ? item.y : 60,
-    width: typeof item.width === 'number' && item.width >= 280 ? item.width : 540,
-    height: typeof item.height === 'number' && item.height >= 200 ? item.height : 360,
-    ...(typeof item.commandOverride === 'string' &&
-    item.commandOverride.trim() && { commandOverride: item.commandOverride }),
+    x: finiteNumber(item.x) ?? 60,
+    y: finiteNumber(item.y) ?? 60,
+    width: width !== undefined && width >= 280 ? width : 540,
+    height: height !== undefined && height >= 200 ? height : 360,
   };
+  if (typeof item.commandOverride === 'string' && item.commandOverride.trim()) {
+    node.commandOverride = item.commandOverride;
+  }
+  return node;
 }
 
-function isValidEdge(edge: any, nodeIds: Set<string>): any {
+function parseEdge(edge: unknown, nodeIds: Set<string>): PersistedEdge | null {
+  if (!isRecord(edge)) return null;
   if (
-    !edge ||
     typeof edge.id !== 'string' ||
+    typeof edge.source !== 'string' ||
+    typeof edge.target !== 'string' ||
     !nodeIds.has(edge.source) ||
     !nodeIds.has(edge.target) ||
     edge.source === edge.target
@@ -43,11 +89,11 @@ function isValidEdge(edge: any, nodeIds: Set<string>): any {
     return null;
   }
   return {
-    id: String(edge.id),
-    source: String(edge.source),
-    target: String(edge.target),
-    sourceHandle: edge.sourceHandle ?? null,
-    targetHandle: edge.targetHandle ?? null,
+    id: edge.id,
+    source: edge.source,
+    target: edge.target,
+    sourceHandle: typeof edge.sourceHandle === 'string' ? edge.sourceHandle : null,
+    targetHandle: typeof edge.targetHandle === 'string' ? edge.targetHandle : null,
   };
 }
 
@@ -109,7 +155,7 @@ export class LocalStorage {
     return this.currentBranch;
   }
 
-  listWorkspaces(): any[] {
+  listWorkspaces(): WorkspaceBranch[] {
     if (!fs.existsSync(this.workspacesDir)) return [];
     const files = fs.readdirSync(this.workspacesDir);
     return files
@@ -127,7 +173,7 @@ export class LocalStorage {
       });
   }
 
-  createWorkspace(name: string, defaultCwd = os.homedir()): any {
+  createWorkspace(name: string, defaultCwd = os.homedir()): WorkspaceBranch {
     const sanitized = sanitizeBranchName(name);
     const filePath = path.join(this.workspacesDir, workspaceFilePath(sanitized));
     if (fs.existsSync(filePath)) {
@@ -144,7 +190,7 @@ export class LocalStorage {
     };
   }
 
-  switchWorkspace(name: string): any {
+  switchWorkspace(name: string): WorkspaceState {
     const sanitized = sanitizeBranchName(name);
     const filePath = path.join(this.workspacesDir, workspaceFilePath(sanitized));
     if (!fs.existsSync(filePath)) {
@@ -180,20 +226,31 @@ export class LocalStorage {
       ? this.agentsPath
       : this.defaultAgentsPath;
     try {
-      const parsed = JSON.parse(fs.readFileSync(target, 'utf8').replace(/^\uFEFF/, ''));
-      if (Array.isArray(parsed) && parsed.length > 0) {
-        return parsed.filter(isValidAgentProfile);
-      }
-    } catch {
-      // Fallback to bundled default
+      const parsed: unknown = JSON.parse(
+        fs.readFileSync(target, 'utf8').replace(/^\uFEFF/, '')
+      );
+      const agents = parseAgents(parsed);
+      if (agents) return agents;
+      logger.warn('Invalid agents file, falling back to defaults', { path: target });
+    } catch (err) {
+      logger.warn('Could not parse agents file, falling back to defaults', {
+        path: target,
+        error: err instanceof Error ? err.message : String(err),
+      });
     }
 
     if (target !== this.defaultAgentsPath && fs.existsSync(this.defaultAgentsPath)) {
       try {
-        const fallback = JSON.parse(fs.readFileSync(this.defaultAgentsPath, 'utf8'));
-        if (Array.isArray(fallback)) return fallback.filter(isValidAgentProfile);
-      } catch {
-        // ignore
+        const fallback: unknown = JSON.parse(
+          fs.readFileSync(this.defaultAgentsPath, 'utf8').replace(/^\uFEFF/, '')
+        );
+        const agents = parseAgents(fallback);
+        if (agents) return agents;
+      } catch (err) {
+        logger.warn('Could not parse default agents file', {
+          path: this.defaultAgentsPath,
+          error: err instanceof Error ? err.message : String(err),
+        });
       }
     }
 
@@ -219,46 +276,54 @@ export class LocalStorage {
     }
 
     try {
-      const raw = JSON.parse(fs.readFileSync(targetPath, 'utf8').replace(/^\uFEFF/, ''));
-      if (!raw || typeof raw !== 'object' || !Array.isArray(raw.nodes)) {
+      const raw: unknown = JSON.parse(
+        fs.readFileSync(targetPath, 'utf8').replace(/^\uFEFF/, '')
+      );
+      if (!isRecord(raw) || !Array.isArray(raw.nodes)) {
+        logger.warn('Invalid workspace file, falling back to defaults', {
+          path: targetPath,
+        });
         return createDefaultWorkspace(defaultCwd);
       }
 
       const nodes = raw.nodes
-        .map((n: any) => isValidNode(n, defaultCwd))
-        .filter(Boolean) as WorkspaceState['nodes'];
+        .map(n => parseNode(n, defaultCwd))
+        .filter((n): n is PersistedNode => n !== null);
 
-      const nodeIds = new Set(nodes.map((n: any) => n.id));
+      const nodeIds = new Set(nodes.map(n => n.id));
       const edges = Array.isArray(raw.edges)
         ? raw.edges
-            .map((e: any) => isValidEdge(e, nodeIds))
-            .filter(Boolean) as WorkspaceState['edges']
+            .map(e => parseEdge(e, nodeIds))
+            .filter((e): e is PersistedEdge => e !== null)
         : [];
 
-      const vp = raw.viewport || {};
-      const br = raw.broker || {};
+      const vp = isRecord(raw.viewport) ? raw.viewport : {};
+      const br = isRecord(raw.broker) ? raw.broker : {};
+      const zoom = finiteNumber(vp.zoom);
+      const maxConsecutive = finiteNumber(br.maxConsecutiveMessages);
 
       return {
         version: 1,
         nodes,
         edges,
         viewport: {
-          x: typeof vp.x === 'number' && Number.isFinite(vp.x) ? vp.x : 0,
-          y: typeof vp.y === 'number' && Number.isFinite(vp.y) ? vp.y : 0,
-          zoom:
-            typeof vp.zoom === 'number' && Number.isFinite(vp.zoom) && vp.zoom > 0.1
-              ? vp.zoom
-              : 1,
+          x: finiteNumber(vp.x) ?? 0,
+          y: finiteNumber(vp.y) ?? 0,
+          zoom: zoom !== undefined && zoom > 0.1 ? zoom : 1,
         },
         broker: {
           paused: Boolean(br.paused),
           maxConsecutiveMessages:
-            typeof br.maxConsecutiveMessages === 'number' && br.maxConsecutiveMessages >= 1
-              ? Math.floor(br.maxConsecutiveMessages)
+            maxConsecutive !== undefined && maxConsecutive >= 1
+              ? Math.floor(maxConsecutive)
               : DEFAULT_MAX_CONSECUTIVE_MESSAGES,
         },
       };
-    } catch {
+    } catch (err) {
+      logger.warn('Could not parse workspace file, falling back to defaults', {
+        path: targetPath,
+        error: err instanceof Error ? err.message : String(err),
+      });
       return createDefaultWorkspace(defaultCwd);
     }
   }

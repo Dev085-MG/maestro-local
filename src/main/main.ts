@@ -82,11 +82,11 @@ function buildPtyEnv(nodeId: string, label: string): Record<string, string> {
  */
 function safeHandle(
   channel: string,
-  handler: (...args: any[]) => any
-): typeof handler {
-  return async (...args: any[]) => {
+  handler: Parameters<typeof ipcMain.handle>[1]
+): void {
+  ipcMain.handle(channel, async (event, ...args) => {
     try {
-      return await handler(...args);
+      return await handler(event, ...args);
     } catch (err: any) {
       logger.error(`Unhandled exception in IPC handler '${channel}'`, {
         channel,
@@ -95,7 +95,7 @@ function safeHandle(
       });
       return { ok: false, error: err?.message || 'Internal error' };
     }
-  };
+  });
 }
 
 function createWindow(): void {
@@ -115,6 +115,12 @@ function createWindow(): void {
   });
 
   const htmlPath = path.join(__dirname, '..', 'renderer', 'index.html');
+  win.webContents.on('did-fail-load', (_event, errorCode, errorDescription, validatedURL, isMainFrame) => {
+    logger.error('Renderer navigation failed', { errorCode, errorDescription, validatedURL, isMainFrame });
+  });
+  win.webContents.on('render-process-gone', (_event, { reason, exitCode }) => {
+    logger.error('Renderer process gone', { reason, exitCode });
+  });
   win.loadFile(htmlPath).catch(err => {
     logger.error('Failed to load renderer', { error: err?.message || String(err) });
     app.quit();
@@ -184,98 +190,81 @@ async function bootstrap(): Promise<void> {
   broker.setPaused(initialWorkspace.broker.paused);
   broker.setMaxConsecutive(initialWorkspace.broker.maxConsecutiveMessages);
 
-  ipcMain.handle('agents:list', (_e) => safeHandle('agents:list', () => cachedAgents)(_e));
+  safeHandle('agents:list', () => cachedAgents);
 
-  ipcMain.handle('agents:reload', (_e) => safeHandle('agents:reload', () => refreshAgents())(_e));
-  ipcMain.handle('app:openDataFolder', async () => {
+  safeHandle('agents:reload', () => refreshAgents());
+  safeHandle('app:openDataFolder', async () => {
     storage!.ensureAgentsFile();
-    await shell.openPath(storage!.dataDir);
+    const error = await shell.openPath(storage!.dataDir);
+    if (error) throw new Error(error);
   });
 
-  ipcMain.handle('workspace:load', (_e) => safeHandle('workspace:load', () => storage!.loadWorkspace())(_e));
-  ipcMain.handle('workspace:save', (_e, state: WorkspaceState) =>
-    safeHandle('workspace:save', () => {
-      storage!.saveWorkspace(state);
-      latestNodes = state.nodes;
-      broker!.syncGraph(state.nodes, state.edges);
-    })(_e)
-  );
+  safeHandle('workspace:load', () => storage!.loadWorkspace());
+  safeHandle('workspace:save', (_e, state: WorkspaceState) => {
+    storage!.saveWorkspace(state);
+    latestNodes = state.nodes;
+    broker!.syncGraph(state.nodes, state.edges);
+  });
 
-  ipcMain.handle('workspace:list', (_e) =>
-    safeHandle('workspace:list', () => storage!.listWorkspaces())(_e)
-  );
-  ipcMain.handle('workspace:create', (_e, name: string) =>
-    safeHandle('workspace:create', () => storage!.createWorkspace(name))(_e)
-  );
-  ipcMain.handle('workspace:switch', (_e, name: string) =>
-    safeHandle('workspace:switch', () => {
-      const ws = storage!.switchWorkspace(name);
-      latestNodes = ws.nodes;
-      broker!.syncGraph(ws.nodes, ws.edges);
-      broker!.setPaused(ws.broker.paused);
-      broker!.setMaxConsecutive(ws.broker.maxConsecutiveMessages);
-      return ws;
-    })(_e)
-  );
-  ipcMain.handle('workspace:delete', (_e, name: string) =>
-    safeHandle('workspace:delete', () => {
-      storage!.deleteWorkspace(name);
-    })(_e)
-  );
+  safeHandle('workspace:list', () => storage!.listWorkspaces());
+  safeHandle('workspace:create', (_e, name: string) => storage!.createWorkspace(name));
+  safeHandle('workspace:switch', (_e, name: string) => {
+    const ws = storage!.switchWorkspace(name);
+    latestNodes = ws.nodes;
+    broker!.syncGraph(ws.nodes, ws.edges);
+    broker!.setPaused(ws.broker.paused);
+    broker!.setMaxConsecutive(ws.broker.maxConsecutiveMessages);
+    return ws;
+  });
+  safeHandle('workspace:delete', (_e, name: string) => {
+    storage!.deleteWorkspace(name);
+  });
 
-  ipcMain.handle('dialog:pickFolder', async (_e, defaultPath?: string) =>
-    safeHandle('dialog:pickFolder', async () => {
-      const dialogOpts: Electron.OpenDialogOptions = {
-        properties: ['openDirectory'],
-        defaultPath: defaultPath && fs.existsSync(defaultPath) ? defaultPath : undefined,
-      };
-      const res = win
-        ? await dialog.showOpenDialog(win, dialogOpts)
-        : await dialog.showOpenDialog(dialogOpts);
-      if (res.canceled || res.filePaths.length === 0) return null;
-      return res.filePaths[0];
-    })(_e)
-  );
+  safeHandle('dialog:pickFolder', async (_e, defaultPath?: string) => {
+    const dialogOpts: Electron.OpenDialogOptions = {
+      properties: ['openDirectory'],
+      defaultPath: defaultPath && fs.existsSync(defaultPath) ? defaultPath : undefined,
+    };
+    const res = win
+      ? await dialog.showOpenDialog(win, dialogOpts)
+      : await dialog.showOpenDialog(dialogOpts);
+    if (res.canceled || res.filePaths.length === 0) return null;
+    return res.filePaths[0];
+  });
 
-  ipcMain.handle('pty:spawn', (_e, opts) =>
-    safeHandle('pty:spawn', () => {
-      const profile = findProfile(opts.agentName);
-      const validCwd = isPathAllowed(opts.cwd) && fs.existsSync(opts.cwd) ? opts.cwd : os.homedir();
-      logger.debug('pty:spawn', { nodeId: opts.nodeId, label: opts.label, cwd: validCwd });
-      return ptyManager!.spawnOrAttach({
-        nodeId: opts.nodeId,
-        label: opts.label,
-        profile,
-        commandOverride: opts.commandOverride,
-        cwd: validCwd,
-        cols: opts.cols,
-        rows: opts.rows,
-        extraEnv: buildPtyEnv(opts.nodeId, opts.label),
-      });
-    })(_e)
-  );
+  safeHandle('pty:spawn', (_e, opts) => {
+    const profile = findProfile(opts.agentName);
+    const validCwd = isPathAllowed(opts.cwd) && fs.existsSync(opts.cwd) ? opts.cwd : os.homedir();
+    logger.debug('pty:spawn', { nodeId: opts.nodeId, label: opts.label, cwd: validCwd });
+    return ptyManager!.spawnOrAttach({
+      nodeId: opts.nodeId,
+      label: opts.label,
+      profile,
+      commandOverride: opts.commandOverride,
+      cwd: validCwd,
+      cols: opts.cols,
+      rows: opts.rows,
+      extraEnv: buildPtyEnv(opts.nodeId, opts.label),
+    });
+  });
 
-  ipcMain.handle('pty:restart', (_e, opts) =>
-    safeHandle('pty:restart', () => {
-      const profile = findProfile(opts.agentName);
-      const validCwd = isPathAllowed(opts.cwd) && fs.existsSync(opts.cwd) ? opts.cwd : os.homedir();
-      logger.debug('pty:restart', { nodeId: opts.nodeId, label: opts.label, cwd: validCwd });
-      return ptyManager!.spawnFresh({
-        nodeId: opts.nodeId,
-        label: opts.label,
-        profile,
-        commandOverride: opts.commandOverride,
-        cwd: validCwd,
-        cols: opts.cols,
-        rows: opts.rows,
-        extraEnv: buildPtyEnv(opts.nodeId, opts.label),
-      });
-    })(_e)
-  );
+  safeHandle('pty:restart', (_e, opts) => {
+    const profile = findProfile(opts.agentName);
+    const validCwd = isPathAllowed(opts.cwd) && fs.existsSync(opts.cwd) ? opts.cwd : os.homedir();
+    logger.debug('pty:restart', { nodeId: opts.nodeId, label: opts.label, cwd: validCwd });
+    return ptyManager!.spawnFresh({
+      nodeId: opts.nodeId,
+      label: opts.label,
+      profile,
+      commandOverride: opts.commandOverride,
+      cwd: validCwd,
+      cols: opts.cols,
+      rows: opts.rows,
+      extraEnv: buildPtyEnv(opts.nodeId, opts.label),
+    });
+  });
 
-  ipcMain.handle('pty:kill', (_e, nodeId: string) =>
-    safeHandle('pty:kill', () => ptyManager!.kill(nodeId))(_e)
-  );
+  safeHandle('pty:kill', (_e, nodeId: string) => ptyManager!.kill(nodeId));
 
   ipcMain.on('pty:input', (_e, nodeId: string, data: string) => {
     try {
@@ -294,92 +283,78 @@ async function bootstrap(): Promise<void> {
     }
   });
 
-  ipcMain.handle('pty:instruct', async (_e, nodeId: string) =>
-    safeHandle('pty:instruct', async () => {
-      const node = latestNodes.find(n => n.id === nodeId);
-      if (!node) return { ok: false, error: 'No nao encontrado.' };
-      const profile = findProfile(node.agentName);
-      const peers = broker!.getConnectedPeers(nodeId);
-      const peerNames = peers.length > 0 ? peers.map(p => p.label).join(', ') : '(nenhum conectado ainda)';
-      const template =
-        profile.initInstruction ||
-        `Voce esta no Maestro local como '${node.label}'. Conectados: ${peerNames}. Use no terminal: enviar <destino> "<mensagem>" ou enviar --list.`;
-      const instruction = template
-        .replace(/\{self\}/g, node.label)
-        .replace(/\{peers\}/g, peerNames);
+  safeHandle('pty:instruct', async (_e, nodeId: string) => {
+    const node = latestNodes.find(n => n.id === nodeId);
+    if (!node) return { ok: false, error: 'No nao encontrado.' };
+    const profile = findProfile(node.agentName);
+    const peers = broker!.getConnectedPeers(nodeId);
+    const peerNames = peers.length > 0 ? peers.map(p => p.label).join(', ') : '(nenhum conectado ainda)';
+    const template =
+      profile.initInstruction ||
+      `Voce esta no Maestro local como '${node.label}'. Conectados: ${peerNames}. Use no terminal: enviar <destino> "<mensagem>" ou enviar --list.`;
+    const instruction = template
+      .replace(/\{self\}/g, node.label)
+      .replace(/\{peers\}/g, peerNames);
 
-      return ptyManager!.deliverText(nodeId, instruction, {
-        pasteMode: profile.pasteMode,
-        enterDelayMs: profile.enterDelayMs,
-        enterKey: profile.enterKey,
-      });
-    })(_e)
-  );
+    return ptyManager!.deliverText(nodeId, instruction, {
+      pasteMode: profile.pasteMode,
+      enterDelayMs: profile.enterDelayMs,
+      enterKey: profile.enterKey,
+    });
+  });
 
-  ipcMain.handle('broker:syncGraph', (_e, nodes: PersistedNode[], edges: PersistedEdge[]) =>
-    safeHandle('broker:syncGraph', () => {
-      latestNodes = nodes;
-      for (const n of nodes) {
-        ptyManager!.updateLabel(n.id, n.label);
-      }
-      broker!.syncGraph(nodes, edges);
-    })(_e)
-  );
+  safeHandle('broker:syncGraph', (_e, nodes: PersistedNode[], edges: PersistedEdge[]) => {
+    latestNodes = nodes;
+    for (const n of nodes) {
+      ptyManager!.updateLabel(n.id, n.label);
+    }
+    broker!.syncGraph(nodes, edges);
+  });
 
-  ipcMain.handle('broker:status', (_e) => safeHandle('broker:status', () => broker!.getStatus())(_e));
-  ipcMain.handle('broker:setPaused', (_e, paused: boolean) =>
-    safeHandle('broker:setPaused', () => broker!.setPaused(paused))(_e)
-  );
-  ipcMain.handle('broker:setMaxConsecutive', (_e, limit: number) =>
-    safeHandle('broker:setMaxConsecutive', () => broker!.setMaxConsecutive(limit))(_e)
-  );
-  ipcMain.handle('broker:resetCounter', (_e) =>
-    safeHandle('broker:resetCounter', () => broker!.resetConsecutiveCount())(_e)
-  );
-  ipcMain.handle('broker:getLog', (_e) =>
-    safeHandle('broker:getLog', () => broker!.getMessageLog())(_e)
-  );
+  safeHandle('broker:status', () => broker!.getStatus());
+  safeHandle('broker:setPaused', (_e, paused: boolean) => broker!.setPaused(paused));
+  safeHandle('broker:setMaxConsecutive', (_e, limit: number) => broker!.setMaxConsecutive(limit));
+  safeHandle('broker:resetCounter', () => broker!.resetConsecutiveCount());
+  safeHandle('broker:getLog', () => broker!.getMessageLog());
 
-  ipcMain.handle('broker:send', (_e, text: string) =>
-    safeHandle('broker:send', () => {
-      if (!text || !text.trim()) {
-        return { ok: false, error: 'Mensagem vazia.' };
-      }
+  safeHandle('broker:send', (_e, text: string) => {
+    if (!text || !text.trim()) {
+      return { ok: false, error: 'Mensagem vazia.' };
+    }
 
-      // Simple parsing: look for @mention at start or /command
-      const trimmed = text.trim();
-      let target = '';
-      let message = trimmed;
+    // Simple parsing: look for @mention at start or /command
+    const trimmed = text.trim();
+    let target = '';
+    let message = trimmed;
 
-      // Extract @mention from start: "@agentName message" or "message @agentName"
-      const mentionMatch = trimmed.match(/@(\w+)/);
-      if (mentionMatch) {
-        target = mentionMatch[1];
-        message = trimmed.replace(/@\w+\s*/, '').trim();
-      }
+    // Extract @mention from start: "@agentName message" or "message @agentName"
+    const mentionMatch = trimmed.match(/@(\w+)/);
+    if (mentionMatch) {
+      target = mentionMatch[1];
+      message = trimmed.replace(/@\w+\s*/, '').trim();
+    }
 
-      if (!target) {
-        return { ok: false, error: 'Nenhum destino especificado. Use @agentName na mensagem.' };
-      }
+    if (!target) {
+      return { ok: false, error: 'Nenhum destino especificado. Use @agentName na mensagem.' };
+    }
 
-      if (!message) {
-        return { ok: false, error: 'Mensagem vazia apos remover @mencao.' };
-      }
+    if (!message) {
+      return { ok: false, error: 'Mensagem vazia apos remover @mencao.' };
+    }
 
-      // Find first terminal to send from (or use focused/active terminal)
-      const fromNode = latestNodes[0];
-      if (!fromNode) {
-        return { ok: false, error: 'Nenhum terminal disponivel para enviar.' };
-      }
+    // Find first terminal to send from (or use focused/active terminal)
+    const fromNode = latestNodes[0];
+    if (!fromNode) {
+      return { ok: false, error: 'Nenhum terminal disponivel para enviar.' };
+    }
 
-      // Queue message delivery through broker
-      // This simulates what a terminal would do via IPC
-      const profile = findProfile(fromNode.agentName);
-      return broker!.getConnectedPeers(fromNode.id).length > 0
-        ? { ok: true, message: 'Mensagem enfileirada para entrega.' }
-        : { ok: false, error: 'Terminal nao possui conexoes. Conecte a outro terminal no canvas.' };
-    })(_e)
-  );
+    // Queue message delivery through broker
+    // This simulates what a terminal would do via IPC
+    const profile = findProfile(fromNode.agentName);
+    return broker!.getConnectedPeers(fromNode.id).length > 0
+      ? { ok: true, message: 'Mensagem enfileirada para entrega.' }
+      : { ok: false, error: 'Terminal nao possui conexoes. Conecte a outro terminal no canvas.' };
+  });
 
   createWindow();
 }

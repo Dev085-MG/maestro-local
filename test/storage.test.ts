@@ -60,6 +60,47 @@ export function runStorageTests() {
     assert.strictEqual(recovered.nodes.length, 1);
     assert.strictEqual(recovered.nodes[0].cwd, '/fallback');
 
+    // Invalid JSON in agents falls back to the bundled default agents
+    fs.writeFileSync(store.agentsPath, '{not valid json', 'utf8');
+    const fallbackAgents = store.loadAgents();
+    assert.strictEqual(fallbackAgents.length, 2);
+    assert.strictEqual(fallbackAgents[0].name, 'Shell');
+    assert.strictEqual(fallbackAgents[1].name, 'Codex');
+
+    // Wrong-shape agents JSON (not an array) also falls back to defaults
+    fs.writeFileSync(store.agentsPath, JSON.stringify({ agents: [] }), 'utf8');
+    assert.strictEqual(store.loadAgents().length, 2);
+
+    // Wrong-shape workspace JSON (nodes is not an array) falls back to defaults
+    fs.writeFileSync(workspaceFile, JSON.stringify({ nodes: 'nope' }), 'utf8');
+    const wrongShape = store.loadWorkspace('/fallback2');
+    assert.strictEqual(wrongShape.nodes.length, 1);
+    assert.strictEqual(wrongShape.nodes[0].cwd, '/fallback2');
+
+    // Invalid node/edge entries are dropped; missing fields get defaults
+    fs.writeFileSync(
+      workspaceFile,
+      JSON.stringify({
+        nodes: [{ id: 42 }, { id: 'ok' }],
+        edges: [
+          { id: 'self', source: 'ok', target: 'ok' },
+          { id: 'ghost', source: 'ok', target: 'missing' },
+        ],
+        viewport: { x: 'bad' },
+        broker: { maxConsecutiveMessages: 0 },
+      }),
+      'utf8'
+    );
+    const sanitized = store.loadWorkspace('/fallback3');
+    assert.strictEqual(sanitized.nodes.length, 1);
+    assert.strictEqual(sanitized.nodes[0].id, 'ok');
+    assert.strictEqual(sanitized.nodes[0].cwd, '/fallback3');
+    assert.strictEqual(sanitized.nodes[0].x, 60);
+    assert.strictEqual(sanitized.nodes[0].width, 540);
+    assert.strictEqual(sanitized.edges.length, 0);
+    assert.deepStrictEqual(sanitized.viewport, { x: 0, y: 0, zoom: 1 });
+    assert.strictEqual(sanitized.broker.maxConsecutiveMessages, 6);
+
     console.log('  [ok] storage.test.ts');
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
