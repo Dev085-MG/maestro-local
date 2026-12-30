@@ -327,7 +327,17 @@ export class PtyManager {
   }
 
   private releaseSessionResources(session: PtySession): void {
-    for (const listener of session.listeners.splice(0)) listener.dispose();
+    for (const listener of session.listeners.splice(0)) {
+      try {
+        listener.dispose();
+      } catch (err) {
+        logger.debug('Failed to dispose PTY listener', {
+          operation: 'dispose listener',
+          nodeId: session.nodeId,
+          error: err instanceof Error ? err.message : String(err),
+        });
+      }
+    }
     this.removeShimDir(session.shimDir);
     session.shimDir = undefined;
   }

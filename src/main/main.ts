@@ -82,10 +82,31 @@ function buildPtyEnv(nodeId: string, label: string): Record<string, string> {
 }
 
 /**
- * Envolve handlers IPC com error boundary: uma exceção lançada pelo handler
- * vira { ok: false, error } em vez de deixar o IPC pendurar sem resposta.
+ * Envolve handlers IPC de valor/void: registra exceções no logger e relança
+ * para que Electron rejeite a Promise no renderer (preservando try/catch e MaestroAPI).
  */
 function safeHandle(
+  channel: string,
+  handler: Parameters<typeof ipcMain.handle>[1]
+): void {
+  ipcMain.handle(channel, async (event, ...args) => {
+    try {
+      return await handler(event, ...args);
+    } catch (err: any) {
+      logger.error(`Unhandled exception in IPC handler '${channel}'`, {
+        channel,
+        error: err?.message || String(err),
+        stack: err?.stack,
+      });
+      throw err;
+    }
+  });
+}
+
+/**
+ * Envolve handlers IPC cujo contrato retorna `{ ok: boolean; error?: string }`.
+ */
+function safeResultHandle(
   channel: string,
   handler: Parameters<typeof ipcMain.handle>[1]
 ): void {
@@ -241,7 +262,7 @@ async function bootstrap(): Promise<void> {
     return res.filePaths[0];
   });
 
-  safeHandle('pty:spawn', (_e, opts) => {
+  safeResultHandle('pty:spawn', (_e, opts) => {
     const profile = findProfile(opts.agentName);
     const validCwd = isPathAllowed(opts.cwd) && fs.existsSync(opts.cwd) ? opts.cwd : os.homedir();
     logger.debug('pty:spawn', { nodeId: opts.nodeId, label: opts.label, cwd: validCwd });
@@ -257,7 +278,7 @@ async function bootstrap(): Promise<void> {
     });
   });
 
-  safeHandle('pty:restart', (_e, opts) => {
+  safeResultHandle('pty:restart', (_e, opts) => {
     const profile = findProfile(opts.agentName);
     const validCwd = isPathAllowed(opts.cwd) && fs.existsSync(opts.cwd) ? opts.cwd : os.homedir();
     logger.debug('pty:restart', { nodeId: opts.nodeId, label: opts.label, cwd: validCwd });
@@ -292,7 +313,7 @@ async function bootstrap(): Promise<void> {
     }
   });
 
-  safeHandle('pty:instruct', async (_e, nodeId: string) => {
+  safeResultHandle('pty:instruct', async (_e, nodeId: string) => {
     const node = latestNodes.find(n => n.id === nodeId);
     if (!node) return { ok: false, error: 'No nao encontrado.' };
     const profile = findProfile(node.agentName);
@@ -326,7 +347,7 @@ async function bootstrap(): Promise<void> {
   safeHandle('broker:resetCounter', () => broker!.resetConsecutiveCount());
   safeHandle('broker:getLog', () => broker!.getMessageLog());
 
-  safeHandle('broker:send', (_e, text: string) => {
+  safeResultHandle('broker:send', (_e, text: string) => {
     if (!text || !text.trim()) {
       return { ok: false, error: 'Mensagem vazia.' };
     }
