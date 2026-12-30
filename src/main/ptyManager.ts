@@ -3,7 +3,7 @@ import fs from 'fs';
 import os from 'os';
 import path from 'path';
 import type { IDisposable, IPty } from 'node-pty';
-import * as pty from 'node-pty';
+import type { spawn } from 'node-pty';
 import type { AgentProfile, PasteMode } from '../shared/types';
 import { formatDeliveryPayload, injectPathEnv, resolveLaunch, validateCwd } from './launch';
 import { logger } from '../shared/logger';
@@ -29,11 +29,14 @@ export interface SpawnOptions {
   extraEnv: Record<string, string>;
 }
 
+type ManagedPty = Pick<IPty, 'onData' | 'onExit' | 'write' | 'kill' | 'resize'>;
+type SpawnFn = (...args: Parameters<typeof spawn>) => ManagedPty;
+
 interface PtySession {
   nodeId: string;
   label: string;
   profile: AgentProfile;
-  process: IPty;
+  process: ManagedPty;
   listeners: IDisposable[];
   buffer: string;
   exited: boolean;
@@ -50,7 +53,8 @@ export class PtyManager {
   constructor(
     binDir: string,
     onData: (nodeId: string, data: string) => void,
-    onExit: (nodeId: string, exitCode: number) => void
+    onExit: (nodeId: string, exitCode: number) => void,
+    private readonly spawnFn: SpawnFn = require('node-pty').spawn
   ) {
     this.binDir = binDir;
     this.shimRoot = path.join(
@@ -207,7 +211,7 @@ export class PtyManager {
     const env = shimDir ? injectPathEnv(envWithBin, shimDir, {}) : envWithBin;
 
     try {
-      const proc = pty.spawn(file, spawnArgs, {
+      const proc = this.spawnFn(file, spawnArgs, {
         name: 'xterm-256color',
         cols,
         rows,

@@ -33,6 +33,76 @@ function runEnviar(
   });
 }
 
+// Send one raw line to the broker and resolve with the first response line.
+function sendLine(ipcPath: string, line: string): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const socket = net.createConnection(ipcPath);
+    let buf = '';
+    let settled = false;
+    const finish = (fn: () => void) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      fn();
+    };
+    const timer = setTimeout(
+      () => finish(() => { socket.destroy(); reject(new Error('timeout waiting for broker reply')); }),
+      8000
+    );
+    socket.setEncoding('utf8');
+    socket.once('error', err =>
+      finish(() => (buf.trim() ? resolve(buf.trim()) : reject(err)))
+    );
+    // write (not end): server sockets are not half-open, FIN would cut delayed replies
+    socket.on('connect', () => socket.write(line + '\n'));
+    socket.on('data', chunk => {
+      buf += chunk;
+      const idx = buf.indexOf('\n');
+      if (idx !== -1) {
+        finish(() => { socket.destroy(); resolve(buf.slice(0, idx)); });
+      }
+    });
+    socket.on('close', () =>
+      finish(() => (buf.trim() ? resolve(buf.trim()) : reject(new Error('broker closed without reply'))))
+    );
+  });
+}
+
+// Pipelined variant: write all lines on one connection, collect every response line.
+function sendLines(ipcPath: string, lines: string[]): Promise<string[]> {
+  return new Promise((resolve, reject) => {
+    const socket = net.createConnection(ipcPath);
+    let buf = '';
+    const responses: string[] = [];
+    let settled = false;
+    const finish = (fn: () => void) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      fn();
+    };
+    const timer = setTimeout(
+      () => finish(() => { socket.destroy(); reject(new Error('timeout waiting for broker replies')); }),
+      8000
+    );
+    socket.setEncoding('utf8');
+    socket.once('error', err => finish(() => reject(err)));
+    socket.on('connect', () => socket.write(lines.join('\n') + '\n'));
+    socket.on('data', chunk => {
+      buf += chunk;
+      let idx: number;
+      while ((idx = buf.indexOf('\n')) !== -1) {
+        const line = buf.slice(0, idx).trim();
+        buf = buf.slice(idx + 1);
+        if (line) responses.push(line);
+      }
+      if (responses.length >= lines.length) {
+        finish(() => { socket.destroy(); resolve(responses); });
+      }
+    });
+  });
+}
+
 export async function runIpcBrokerTests() {
   const delivered: Array<{ targetNodeId: string; text: string }> = [];
   const profiles: Record<string, AgentProfile> = {
@@ -218,6 +288,109 @@ export async function runIpcBrokerTests() {
     } finally {
       await restarted?.stop();
       fs.rmSync(tempDir, { recursive: true, force: true });
+    }
+
+    // Raw-socket cases against a strict per-node-token broker.
+    const queueEvents: string[] = [];
+    const strictBroker = new IpcBroker({
+      strictPerNodeTokens: true,
+      deliver: async (targetNodeId, text) => {
+        const seq = /seq-\d/.exec(text)?.[0];
+        if (seq) {
+          queueEvents.push(`start:${seq}`);
+          // Later messages finish faster: without per-target queuing they would overtake seq-1.
+          await new Promise(r => setTimeout(r, (4 - Number(seq.slice(-1))) * 30));
+          queueEvents.push(`end:${seq}`);
+        }
+        delivered.push({ targetNodeId, text });
+        return { ok: true };
+      },
+      getProfile: name => profiles[name],
+    });
+    await strictBroker.start();
+    try {
+      const strictNodes: PersistedNode[] = [
+        { id: 's-claude', label: 'Claude-1', agentName: 'Claude Code', cwd: '.', x: 0, y: 0, width: 500, height: 300 },
+        { id: 's-codex', label: 'Codex-1', agentName: 'Codex', cwd: '.', x: 600, y: 0, width: 500, height: 300 },
+      ];
+      strictBroker.syncGraph(strictNodes, [{ id: 'se-1', source: 's-claude', target: 's-codex' }]);
+      strictBroker.setMaxConsecutive(100);
+      const claudeToken = strictBroker.getTokenForNode('s-claude');
+      const strictList = (fromId: string, token: string) =>
+        JSON.stringify({ action: 'list', fromId, token });
+
+      // 9. Another node's token is rejected under strictPerNodeTokens
+      const otherToken = JSON.parse(
+        await sendLine(strictBroker.ipcPath, strictList('s-claude', strictBroker.getTokenForNode('s-codex')))
+      );
+      assert.deepStrictEqual(otherToken, { ok: false, error: 'Token de autenticacao invalido.' });
+
+      // 10. Master token is also rejected under strictPerNodeTokens
+      const masterToken = JSON.parse(
+        await sendLine(strictBroker.ipcPath, strictList('s-claude', strictBroker.token))
+      );
+      assert.deepStrictEqual(masterToken, { ok: false, error: 'Token de autenticacao invalido.' });
+
+      // 11. Own per-node token is accepted (control)
+      const ownToken = JSON.parse(
+        await sendLine(strictBroker.ipcPath, strictList('s-claude', claudeToken))
+      );
+      assert.strictEqual(ownToken.ok, true);
+      assert.deepStrictEqual(ownToken.peers.map((p: { id: string }) => p.id), ['s-codex']);
+
+      // 12. Malformed JSON is rejected before auth
+      const malformed = JSON.parse(await sendLine(strictBroker.ipcPath, '{not valid json'));
+      assert.deepStrictEqual(malformed, { ok: false, error: 'JSON invalido.' });
+
+      // 13. Unknown action is rejected
+      const unknown = JSON.parse(
+        await sendLine(
+          strictBroker.ipcPath,
+          JSON.stringify({ action: 'bogus', fromId: 's-claude', token: claudeToken })
+        )
+      );
+      assert.deepStrictEqual(unknown, { ok: false, error: 'Acao desconhecida: bogus' });
+
+      // 14. Payload above the 128 KB request limit is rejected
+      const oversize = JSON.parse(
+        await sendLine(
+          strictBroker.ipcPath,
+          JSON.stringify({
+            action: 'send', fromId: 's-claude', token: claudeToken,
+            target: 'Codex-1', message: 'x'.repeat(200 * 1024),
+          })
+        )
+      );
+      assert.strictEqual(oversize.ok, false);
+      assert.match(oversize.error, /Payload excede o limite de 128 KB\./);
+
+      // 15. Deliveries to the same target stay sequential (no interleaving/overtaking)
+      const seqLines = ['seq-1', 'seq-2', 'seq-3'].map(message =>
+        JSON.stringify({
+          action: 'send', fromId: 's-claude', token: claudeToken,
+          target: 'Codex-1', message,
+        })
+      );
+      const seqResponses = (await sendLines(strictBroker.ipcPath, seqLines)).map(l => JSON.parse(l));
+      assert.strictEqual(seqResponses.length, 3);
+      assert.ok(seqResponses.every(r => r.ok === true && r.toId === 's-codex'));
+      assert.deepStrictEqual(queueEvents, [
+        'start:seq-1', 'end:seq-1',
+        'start:seq-2', 'end:seq-2',
+        'start:seq-3', 'end:seq-3',
+      ]);
+
+      // 16. stop() destroys live sockets, refuses new connections, and is idempotent
+      const heldSocket = net.createConnection(strictBroker.ipcPath);
+      await once(heldSocket, 'connect');
+      const heldClosed = once(heldSocket, 'close');
+      await strictBroker.stop();
+      await heldClosed;
+      assert.strictEqual(heldSocket.destroyed, true);
+      await assert.rejects(sendLine(strictBroker.ipcPath, '{}'));
+      await strictBroker.stop();
+    } finally {
+      await strictBroker.stop();
     }
 
     console.log('  [ok] ipcBroker.test.ts');

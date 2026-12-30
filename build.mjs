@@ -5,8 +5,6 @@ import { fileURLToPath } from 'url';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const outDir = path.join(__dirname, 'dist');
-fs.mkdirSync(path.join(outDir, 'main'), { recursive: true });
-fs.mkdirSync(path.join(outDir, 'renderer'), { recursive: true });
 
 async function verifyResources() {
   const requiredFiles = ['bin/enviar.js', 'bin/enviar', 'agents.json'];
@@ -33,6 +31,11 @@ async function verifyBuild() {
 
 async function build() {
   const isDev = process.env.NODE_ENV !== 'production';
+
+  // Clean dist/ first so production builds never inherit stale dev .map files
+  fs.rmSync(outDir, { recursive: true, force: true });
+  fs.mkdirSync(path.join(outDir, 'main'), { recursive: true });
+  fs.mkdirSync(path.join(outDir, 'renderer'), { recursive: true });
 
   // Pre-build: ensure required resources exist before compiling
   await verifyResources();
@@ -80,10 +83,11 @@ async function build() {
 
   // 4. Ensure Linux enviar wrapper has executable permissions where supported
   if (process.platform !== 'win32') {
+    const enviarPath = path.join(__dirname, 'bin/enviar');
     try {
-      fs.chmodSync(path.join(__dirname, 'bin/enviar'), 0o755);
-    } catch {
-      // ignore
+      fs.chmodSync(enviarPath, 0o755);
+    } catch (err) {
+      console.warn(`Could not set executable permission on ${enviarPath}:`, err?.message || String(err));
     }
   }
 

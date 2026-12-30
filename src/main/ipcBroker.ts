@@ -106,6 +106,7 @@ export class IpcBroker {
 
       const server = net.createServer(socket => {
         socket.on('error', err => {
+          this.activeSockets.delete(socket);
           logger.debug('IPC socket error', { error: err.message });
         });
         if (this.activeSockets.size >= MAX_ACTIVE_CONNECTIONS) {

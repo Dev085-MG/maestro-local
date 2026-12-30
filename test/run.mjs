@@ -16,6 +16,7 @@ async function main() {
         path.join(__dirname, 'launch.test.ts'),
         path.join(__dirname, 'storage.test.ts'),
         path.join(__dirname, 'ipcBroker.test.ts'),
+        path.join(__dirname, 'ptyManager.test.ts'),
       ],
       outdir: outDir,
       bundle: true,
@@ -29,6 +30,7 @@ async function main() {
     require(path.join(outDir, 'launch.test.js')).runLaunchTests();
     require(path.join(outDir, 'storage.test.js')).runStorageTests();
     await require(path.join(outDir, 'ipcBroker.test.js')).runIpcBrokerTests();
+    await require(path.join(outDir, 'ptyManager.test.js')).runPtyManagerTests();
     console.log('Todos os testes passaram!');
   } finally {
     fs.rmSync(outDir, { recursive: true, force: true });
