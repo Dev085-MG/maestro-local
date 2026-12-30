@@ -26,12 +26,14 @@ let win: BrowserWindow | null = null;
 let broker: IpcBroker | null = null;
 let ptyManager: PtyManager | null = null;
 let storage: LocalStorage | null = null;
-let cachedAgents: AgentProfile[] = [];
+let cachedAgents: AgentStatus[] = [];
 let latestNodes: PersistedNode[] = [];
 
-async function refreshAgents(): Promise<AgentProfile[]> {
-  const installed = await detectInstalledAgents(cachedAgents);
+function refreshAgents(): AgentStatus[] {
+  const profiles = storage!.loadAgents();
+  const installed = detectInstalledAgents(profiles);
   cachedAgents = installed;
+  ptyManager?.refreshProfiles(installed);
   return installed;
 }
 
@@ -76,8 +78,12 @@ function findProfile(agentName: string): AgentProfile {
 
 function buildPtyEnv(nodeId: string, label: string): Record<string, string> {
   return {
+    MAESTRO_IPC: broker!.ipcPath,
+    MAESTRO_TOKEN: broker!.getTokenForNode(nodeId),
     MAESTRO_NODE_ID: nodeId,
     MAESTRO_NODE_LABEL: label,
+    MAESTRO_NODE_NAME: label,
+    MAESTRO_NODE: process.execPath,
   };
 }
 
@@ -182,17 +188,19 @@ async function bootstrap(): Promise<void> {
   const dataDir = path.join(app.getPath('userData'), 'maestro');
   storage = new LocalStorage(dataDir, defaultAgentsPath);
 
-  cachedAgents = await refreshAgents();
+  cachedAgents = refreshAgents();
 
   ptyManager = new PtyManager(
     binDir,
     (nodeId: string, data: string) => {
-      void nodeId;
-      void data;
+      if (win && !win.isDestroyed()) {
+        win.webContents.send('pty:data', { nodeId, data });
+      }
     },
     (nodeId: string, exitCode: number) => {
-      void nodeId;
-      void exitCode;
+      if (win && !win.isDestroyed()) {
+        win.webContents.send('pty:exit', { nodeId, exitCode });
+      }
     }
   );
 
@@ -205,11 +213,15 @@ async function bootstrap(): Promise<void> {
         enterKey: targetProfile?.enterKey,
       }),
     getProfile: (agentName: string) => findProfile(agentName),
-    onStatusChange: (status: any) => {
-      win?.webContents.send('broker:statusChanged', status);
+    onStatusChange: status => {
+      if (win && !win.isDestroyed()) {
+        win.webContents.send('broker:status', status);
+      }
     },
-    onMessage: (entry: any) => {
-      win?.webContents.send('broker:message', entry);
+    onMessage: entry => {
+      if (win && !win.isDestroyed()) {
+        win.webContents.send('broker:message', entry);
+      }
     },
   });
 
