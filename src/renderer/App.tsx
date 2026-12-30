@@ -180,8 +180,12 @@ export function App() {
   const [draftsByTerminal, setDraftsByTerminal] = useState<Map<string, string>>(new Map());
   const [activeTerminalId, setActiveTerminalId] = useState<string | undefined>();
   const [initialViewport, setInitialViewport] = useState<Viewport>({ x: 0, y: 0, zoom: 1 });
+  const [canvasReady, setCanvasReady] = useState(false);
 
   const rfRef = useRef<any>(null);
+  const nodesRef = useRef<any[]>(nodes);
+  nodesRef.current = nodes;
+  const hydratedRef = useRef(false);
   const viewportRef = useRef<Viewport>({ x: 0, y: 0, zoom: 1 });
   const defaultCwdRef = useRef<string>('');
   const saveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -268,11 +272,11 @@ export function App() {
   }, [setNodes]);
 
   const handleCloseNode = useCallback(async (nodeId: string) => {
-    const node = nodes.find(n => n.id === nodeId);
+    const node = nodesRef.current.find(n => n.id === nodeId);
     if (node?.type === 'terminal') await window.maestro.killPty(nodeId);
     setNodes(curr => curr.filter(n => n.id !== nodeId));
     setEdges(curr => curr.filter(e => e.source !== nodeId && e.target !== nodeId));
-  }, [nodes, setNodes, setEdges]);
+  }, [setNodes, setEdges]);
 
   const buildFlowNode = useCallback(
     (p: PersistedNode, edgeList: Edge[], labelById?: Map<string, string>): any => {
@@ -329,6 +333,8 @@ export function App() {
   );
 
   useEffect(() => {
+    if (!loaded || hydratedRef.current) return;
+    hydratedRef.current = true;
     let cancelled = false;
     async function init() {
       const [agentList, status, log] = await Promise.all([
@@ -355,10 +361,11 @@ export function App() {
       viewportRef.current = workspace.viewport;
       setBrokerStatus(status);
       setMessageLog(log);
+      setCanvasReady(true);
     }
     init();
     return () => { cancelled = true; };
-  }, [workspace, buildFlowNode, setNodes, setEdges]);
+  }, [loaded, workspace, buildFlowNode, setNodes, setEdges]);
 
   useEffect(() => {
     const unsubStatus = window.maestro.onBrokerStatus(setBrokerStatus);
@@ -384,7 +391,7 @@ export function App() {
   const labelSignature = useMemo(() => nodes.map(n => `${n.id}:${n.data.label}`).join(','), [nodes]);
 
   useEffect(() => {
-    if (!loaded) return;
+    if (!canvasReady) return;
     setNodes(curr => {
       const byId = new Map(curr.map(n => [n.id, n.data.label]));
       let changed = false;
@@ -399,10 +406,10 @@ export function App() {
       });
       return changed ? nextNodes : curr;
     });
-  }, [edges, loaded, setNodes, labelSignature]);
+  }, [edges, canvasReady, setNodes, labelSignature]);
 
   useEffect(() => {
-    if (!loaded) return;
+    if (!canvasReady) return;
     const pNodes = toPersistedNodes(nodes);
     const pEdges = toPersistedEdges(edges);
     window.maestro.syncGraph(pNodes, pEdges);
@@ -415,7 +422,7 @@ export function App() {
       window.maestro.saveWorkspace(state);
       setWorkspace(state);
     }, 250);
-  }, [nodes, edges, brokerStatus.paused, brokerStatus.maxConsecutiveMessages, loaded, setWorkspace]);
+  }, [nodes, edges, brokerStatus.paused, brokerStatus.maxConsecutiveMessages, canvasReady, setWorkspace]);
 
   const handleConnect = useCallback((connection: Connection) => {
     if (!connection.source || !connection.target || connection.source === connection.target) return;
