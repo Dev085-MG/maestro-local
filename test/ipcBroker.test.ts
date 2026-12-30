@@ -1,9 +1,11 @@
 import assert from 'assert';
 import { execFile } from 'child_process';
 import fs from 'fs';
+import net from 'net';
+import { once } from 'events';
 import os from 'os';
 import path from 'path';
-import { IpcBroker } from '../src/main/ipcBroker';
+import { IpcBroker, MAX_ACTIVE_CONNECTIONS } from '../src/main/ipcBroker';
 import { LocalStorage } from '../src/main/storage';
 import type { AgentProfile, PersistedEdge, PersistedNode, WorkspaceState } from '../src/shared/types';
 
@@ -89,6 +91,30 @@ export async function runIpcBrokerTests() {
       MAESTRO_TOKEN: broker.token,
       MAESTRO_NODE_ID: 'n-codex',
     };
+
+    const held: net.Socket[] = [];
+    try {
+      for (let i = 0; i < MAX_ACTIVE_CONNECTIONS; i++) {
+        const socket = net.createConnection(broker.ipcPath);
+        held.push(socket);
+        await once(socket, 'connect');
+      }
+      const excess = net.createConnection(broker.ipcPath);
+      held.push(excess);
+      excess.setTimeout(3000, () => excess.destroy(new Error('Expected broker to close excess connection')));
+      let reply = '';
+      excess.setEncoding('utf8').on('data', chunk => { reply += chunk; });
+      await once(excess, 'close');
+      assert.deepStrictEqual(JSON.parse(reply), { ok: false, error: 'Limite de conexoes simultaneas atingido.' });
+
+      const closed = once(held[0], 'close');
+      held[0].end();
+      await closed;
+      const next = await runEnviar(['--list'], claudeEnv);
+      assert.strictEqual(next.code, 0, next.stderr);
+    } finally {
+      for (const socket of held) socket.destroy();
+    }
 
     // 1. Invalid token must be rejected
     const badToken = await runEnviar(['--list'], { ...claudeEnv, MAESTRO_TOKEN: 'wrong' });

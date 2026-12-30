@@ -51,7 +51,12 @@ function isPathAllowed(cwd: string): boolean {
 
     const allowed = ['/tmp', '/var/tmp', process.cwd()];
     return allowed.some(dir => resolved.startsWith(dir));
-  } catch {
+  } catch (err) {
+    logger.debug('isPathAllowed failed, treating cwd as not allowed', {
+      operation: 'isPathAllowed',
+      path: cwd,
+      error: err instanceof Error ? err.message : String(err),
+    });
     return false;
   }
 }
@@ -143,8 +148,12 @@ async function bootstrap(): Promise<void> {
     if (fs.existsSync(linuxWrapper)) {
       try {
         fs.chmodSync(linuxWrapper, 0o755);
-      } catch {
-        // ignore
+      } catch (err) {
+        logger.warn('Could not set executable permission on enviar wrapper', {
+          operation: 'chmodSync enviar wrapper',
+          path: linuxWrapper,
+          error: err instanceof Error ? err.message : String(err),
+        });
       }
     }
   }

@@ -2,6 +2,7 @@ import fs from 'fs';
 import os from 'os';
 import path from 'path';
 import type { AgentProfile, AgentStatus, PasteMode } from '../shared/types';
+import { logger } from '../shared/logger';
 
 export function expandHome(filePath: string, homeDir = os.homedir()): string {
   if (filePath === '~') return homeDir;
@@ -30,7 +31,13 @@ function isExecutableFile(candidate: string, platform: NodeJS.Platform): boolean
     if (platform === 'win32') return true;
     fs.accessSync(candidate, fs.constants.X_OK);
     return true;
-  } catch {
+  } catch (err) {
+    logger.debug('Executable probe failed, treating candidate as not executable', {
+      operation: 'isExecutableFile',
+      path: candidate,
+      platform,
+      error: err instanceof Error ? err.message : String(err),
+    });
     return false;
   }
 }

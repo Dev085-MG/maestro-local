@@ -112,8 +112,13 @@ export class PtyManager {
       fs.writeFileSync(shPath, shContent, { encoding: 'utf8', mode: 0o700 });
       try {
         fs.chmodSync(shPath, 0o700);
-      } catch {
-        // ignore
+      } catch (err) {
+        logger.warn('Could not set executable permission on node shim', {
+          operation: 'chmodSync shim',
+          nodeId,
+          path: shPath,
+          error: err instanceof Error ? err.message : String(err),
+        });
       }
     }
 
@@ -124,8 +129,12 @@ export class PtyManager {
     if (!dir) return;
     try {
       fs.rmSync(dir, { recursive: true, force: true });
-    } catch {
-      // ignore
+    } catch (err) {
+      logger.debug('Could not remove shim directory', {
+        operation: 'removeShimDir',
+        path: dir,
+        error: err instanceof Error ? err.message : String(err),
+      });
     }
   }
 
@@ -251,7 +260,12 @@ export class PtyManager {
     try {
       session.process.write(data);
       return true;
-    } catch {
+    } catch (err) {
+      logger.debug('Write to PTY process failed', {
+        operation: 'writeRaw',
+        nodeId,
+        error: err instanceof Error ? err.message : String(err),
+      });
       return false;
     }
   }
@@ -300,8 +314,14 @@ export class PtyManager {
     if (cols > 0 && rows > 0) {
       try {
         session.process.resize(Math.floor(cols), Math.floor(rows));
-      } catch {
-        // Processo ja saiu ou ConPTY ainda inicializando
+      } catch (err) {
+        logger.debug('Resize of PTY process failed (process may have exited)', {
+          operation: 'resize process',
+          nodeId,
+          cols,
+          rows,
+          error: err instanceof Error ? err.message : String(err),
+        });
       }
     }
   }
@@ -321,8 +341,12 @@ export class PtyManager {
       session.exited = true;
       try {
         session.process.kill();
-      } catch {
-        // ignore
+      } catch (err) {
+        logger.debug('Kill of PTY process failed (process may already be dead)', {
+          operation: 'kill process',
+          nodeId,
+          error: err instanceof Error ? err.message : String(err),
+        });
       }
     }
   }

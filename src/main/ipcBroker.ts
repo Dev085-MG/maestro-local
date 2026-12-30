@@ -10,6 +10,7 @@ import type {
   PersistedEdge,
   PersistedNode,
 } from '../shared/types';
+import { logger } from '../shared/logger';
 import { formatMessageText } from './launch';
 import {
   MAX_LOG_ENTRIES,
@@ -17,6 +18,8 @@ import {
   DEFAULT_SOCKET_TIMEOUT_MS,
   DEFAULT_MAX_CONSECUTIVE_MESSAGES,
 } from '../shared/config';
+
+export const MAX_ACTIVE_CONNECTIONS = 32;
 
 export type DeliverFn = (
   targetNodeId: string,
@@ -96,12 +99,19 @@ export class IpcBroker {
       if (process.platform !== 'win32' && fs.existsSync(this.ipcPath)) {
         try {
           fs.unlinkSync(this.ipcPath);
-        } catch {
-          // ignore
+        } catch (err) {
+          logger.warn('Could not remove stale IPC path', { error: String(err) });
         }
       }
 
       const server = net.createServer(socket => {
+        socket.on('error', err => {
+          logger.debug('IPC socket error', { error: err.message });
+        });
+        if (this.activeSockets.size >= MAX_ACTIVE_CONNECTIONS) {
+          socket.end(JSON.stringify({ ok: false, error: 'Limite de conexoes simultaneas atingido.' }) + '\n', () => socket.destroy());
+          return;
+        }
         this.activeSockets.add(socket);
         let buf = '';
         let byteLen = 0;
@@ -139,21 +149,8 @@ export class IpcBroker {
             buf = buf.slice(idx + 1);
             byteLen = Buffer.byteLength(buf, 'utf8');
             if (!line) continue;
-            this.handleLine(line)
-              .then(res => {
-                if (!socket.destroyed) socket.write(JSON.stringify(res) + '\n');
-              })
-              .catch(err => {
-                if (!socket.destroyed) {
-                  socket.write(
-                    JSON.stringify({ ok: false, error: err?.message || 'Erro interno' }) + '\n'
-                  );
-                }
-              });
+            void this.respondToLine(socket, line);
           }
-        });
-        socket.on('error', () => {
-          this.activeSockets.delete(socket);
         });
       });
 
@@ -162,8 +159,8 @@ export class IpcBroker {
         if (process.platform !== 'win32') {
           try {
             fs.chmodSync(this.ipcPath, 0o600);
-          } catch {
-            // ignore
+          } catch (err) {
+            logger.warn('Could not set IPC path permissions', { error: String(err) });
           }
         }
         this.server = server;
@@ -177,8 +174,8 @@ export class IpcBroker {
       for (const sock of this.activeSockets) {
         try {
           sock.destroy();
-        } catch {
-          // ignore
+        } catch (err) {
+          logger.warn('Could not destroy IPC socket', { error: String(err) });
         }
       }
       this.activeSockets.clear();
@@ -190,8 +187,8 @@ export class IpcBroker {
         if (process.platform !== 'win32' && fs.existsSync(this.ipcPath)) {
           try {
             fs.unlinkSync(this.ipcPath);
-          } catch {
-            // ignore
+          } catch (err) {
+            logger.warn('Could not remove IPC path on shutdown', { error: String(err) });
           }
         }
         resolve();
@@ -450,23 +447,43 @@ export class IpcBroker {
     };
   }
 
+  private async respondToLine(socket: net.Socket, line: string): Promise<void> {
+    try {
+      const response = await this.handleLine(line);
+      if (!socket.destroyed) socket.write(JSON.stringify(response) + '\n');
+    } catch (err) {
+      const error = (err as Error)?.message || 'Erro interno';
+      if (!socket.destroyed) socket.write(JSON.stringify({ ok: false, error }) + '\n');
+    }
+  }
+
   private async handleLine(line: string): Promise<Record<string, unknown>> {
     const { req, error: parseErr } = this.validateRequest(line);
     if (!req) return { ok: false, error: parseErr };
 
+    const auth = this.authenticateRequest(req);
+    if ('error' in auth) return { ok: false, error: auth.error };
+    return this.routeRequest(req, auth.sender);
+  }
+
+  private authenticateRequest(req: Record<string, unknown>): { sender: PersistedNode } | { error: string } {
     const fromId = typeof req.fromId === 'string' ? req.fromId : '';
     const providedToken = typeof req.token === 'string' ? req.token : '';
     if (!this.isValidToken(providedToken, fromId)) {
-      return { ok: false, error: 'Token de autenticacao invalido.' };
+      return { error: 'Token de autenticacao invalido.' };
     }
 
     const sender = this.nodes.get(fromId);
     if (!sender) {
-      return { ok: false, error: 'Terminal remetente nao encontrado no canvas.' };
+      return { error: 'Terminal remetente nao encontrado no canvas.' };
     }
 
+    return { sender };
+  }
+
+  private async routeRequest(req: Record<string, unknown>, sender: PersistedNode): Promise<Record<string, unknown>> {
     if (req.action === 'list') {
-      return this.handleListAction(fromId);
+      return this.handleListAction(sender.id);
     }
 
     if (req.action !== 'send') {
