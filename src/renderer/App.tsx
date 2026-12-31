@@ -28,7 +28,7 @@ import type {
 import { TerminalNode, type TerminalFlowNode } from './TerminalNode';
 import { StickyNoteNode, type StickyNoteFlowNode } from './StickyNoteNode';
 import { ShapeNode } from './components/ShapeNode';
-import { PreferencesModal, type PreferencesData } from './components/PreferencesModal';
+import { PreferencesModal } from './components/PreferencesModal';
 import { ShortcutsModal } from './components/ShortcutsModal';
 import { OnboardingModal } from './components/OnboardingModal';
 import { AppContainer } from './components/AppContainer';
@@ -37,7 +37,8 @@ import { CanvasComponent } from './components/CanvasComponent';
 import { PromptComposer } from './components/PromptComposer';
 import { MessageLogDrawer } from './components/MessageLogDrawer';
 import { useWorkspace } from './WorkspaceContext';
-import { usePreferences } from './hooks/usePreferences';
+import { THEME_DEFAULTS, type ThemeId } from '../shared/config';
+import { ThemeContext, usePreferences } from './hooks/usePreferences';
 import { useDrawMode } from './hooks/useDrawMode';
 import './components/Canvas.styles.css';
 import '@xyflow/react/dist/style.css';
@@ -162,7 +163,7 @@ function toPersistedEdges(edges: Edge[]): PersistedEdge[] {
 export function App() {
   const { workspace, setWorkspace, loaded } = useWorkspace();
   const {
-    preferences,
+    theme, setTheme, preferences,
     savePreferences,
     hasSeenOnboarding,
     markOnboardingSeen
@@ -618,6 +619,9 @@ export function App() {
         {drawMode ? '✏️ Desenho ON' : '✏️ Desenho'}
       </button>
       <button type="button" onClick={handleArrangeGrid} disabled={nodes.length < 2}>Organizar</button>
+      <select aria-label="Tema" title="Tema" value={theme.id} onChange={e => setTheme(e.target.value as ThemeId)}>
+        {Object.values(THEME_DEFAULTS).map(option => <option key={option.id} value={option.id}>{option.name}</option>)}
+      </select>
       <button type="button" onClick={() => setShowPrefs(true)} title="Preferências (Ctrl+,)">⚙️</button>
       {edges.some(e => e.selected) && (
         <button type="button" className="danger" onClick={handleRemoveSelectedEdges}>Desconectar</button>
@@ -634,20 +638,22 @@ export function App() {
         <div className="workspace-area">
           <div className={`canvas-wrap ${drawMode ? 'draw-mode' : ''}`} onMouseDown={handleCanvasMouseDown} onMouseMove={handleCanvasMouseMove}>
             {loaded && (
-              <CanvasComponent
-                nodes={nodes} edges={edges} renderedEdges={renderedEdges} loaded={loaded}
-                initialViewport={initialViewport} nodeTypes={nodeTypes} onNodesChange={onNodesChange}
-                onEdgesChange={onEdgesChange} onConnect={handleConnect}
-                onEdgeDoubleClick={(_e, edge) => setEdges(curr => curr.filter(item => item.id !== edge.id))}
-                onInit={instance => { rfRef.current = instance; }}
-                onMoveEnd={(_e, vp) => { viewportRef.current = vp; }}
-                showZoomOverlay={preferences.showZoomOverlay}
-                showMinimap={preferences.showMinimap}
-                onToggleMinimap={() => savePreferences({ showMinimap: !preferences.showMinimap })}
-                onHideZoomOverlay={() => savePreferences({ showZoomOverlay: false })}
-                drawMode={drawMode}
-                drawPreviewPath={previewPath}
-              />
+              <ThemeContext.Provider value={theme}>
+                <CanvasComponent
+                  nodes={nodes} edges={edges} renderedEdges={renderedEdges} loaded={loaded}
+                  initialViewport={initialViewport} nodeTypes={nodeTypes} onNodesChange={onNodesChange}
+                  onEdgesChange={onEdgesChange} onConnect={handleConnect}
+                  onEdgeDoubleClick={(_e, edge) => setEdges(curr => curr.filter(item => item.id !== edge.id))}
+                  onInit={instance => { rfRef.current = instance; }}
+                  onMoveEnd={(_e, vp) => { viewportRef.current = vp; }}
+                  showZoomOverlay={preferences.showZoomOverlay}
+                  showMinimap={preferences.showMinimap}
+                  onToggleMinimap={() => savePreferences({ showMinimap: !preferences.showMinimap })}
+                  onHideZoomOverlay={() => savePreferences({ showZoomOverlay: false })}
+                  drawMode={drawMode}
+                  drawPreviewPath={previewPath}
+                />
+              </ThemeContext.Provider>
             )}
           </div>
           {showLog && (
@@ -664,7 +670,7 @@ export function App() {
         </div>
       </MainArea>
 
-      <PreferencesModal isOpen={showPrefs} onClose={() => setShowPrefs(false)} onSave={savePreferences} initialTheme={preferences.theme} initialPreferences={preferences} />
+      {showPrefs && <PreferencesModal onClose={() => setShowPrefs(false)} onSave={savePreferences} preferences={preferences} />}
       <ShortcutsModal isOpen={showShortcuts} onClose={() => setShowShortcuts(false)} />
       <OnboardingModal isOpen={showOnboarding} onDismiss={() => { setShowOnboarding(false); markOnboardingSeen(); }} />
 

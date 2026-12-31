@@ -9,11 +9,7 @@
 .react-flow {
   width: 100%;
   flex: 1;
-  background: 
-    repeating-linear-gradient(0deg, transparent, transparent 19px, rgba(107, 114, 148, 0.08) 19px, rgba(107, 114, 148, 0.08) 20px),
-    repeating-linear-gradient(90deg, transparent, transparent 19px, rgba(107, 114, 148, 0.08) 19px, rgba(107, 114, 148, 0.08) 20px),
-    #0d0f17;
-  background-attachment: local, local, fixed;
+  background: var(--bg-primary);
 }
 
 /* Dock inferior direito (estilo Maestri original): toggle minimapa + pílula de zoom */
@@ -35,10 +31,10 @@
   width: 34px;
   height: 34px;
   padding: 0;
-  background: rgba(24, 28, 38, 0.92);
-  border: 1px solid #2b3242;
+  background: color-mix(in srgb, var(--bg-elevated) 92%, transparent);
+  border: 1px solid var(--border-default);
   border-radius: 999px;
-  color: #b4bdd0;
+  color: var(--text-secondary);
   cursor: pointer;
   backdrop-filter: blur(8px);
   box-shadow: 0 4px 12px rgba(0, 0, 0, 0.35);
@@ -46,15 +42,15 @@
 }
 
 .dock-icon-btn:hover {
-  background: #262c3d;
-  border-color: #3e475e;
-  color: #e8ecf5;
+  background: var(--bg-surface-hover);
+  border-color: var(--border-default);
+  color: var(--text-primary);
 }
 
 .dock-icon-btn.active {
-  background: rgba(139, 92, 246, 0.22);
-  border-color: #8b5cf6;
-  color: #d8c8ff;
+  background: color-mix(in srgb, var(--accent-primary) 22%, transparent);
+  border-color: var(--accent-primary);
+  color: var(--text-accent);
 }
 
 .canvas-zoom-pill {
@@ -63,8 +59,8 @@
   gap: 2px;
   height: 34px;
   padding: 0 6px;
-  background: rgba(24, 28, 38, 0.92);
-  border: 1px solid #2b3242;
+  background: color-mix(in srgb, var(--bg-elevated) 92%, transparent);
+  border: 1px solid var(--border-default);
   border-radius: 999px;
   backdrop-filter: blur(8px);
   box-shadow: 0 4px 12px rgba(0, 0, 0, 0.35);
@@ -80,7 +76,7 @@
   background: transparent;
   border: none;
   border-radius: 999px;
-  color: #b4bdd0;
+  color: var(--text-secondary);
   font-size: 14px;
   font-weight: 600;
   cursor: pointer;
@@ -88,13 +84,13 @@
 }
 
 .zoom-pill-btn:hover {
-  background: rgba(255, 255, 255, 0.08);
-  color: #eef2fa;
+  background: color-mix(in srgb, var(--text-primary) 8%, transparent);
+  color: var(--text-primary);
 }
 
 .zoom-pill-close {
   font-size: 13px;
-  color: #7d869c;
+  color: var(--text-muted);
   margin-left: 2px;
 }
 
@@ -105,7 +101,7 @@
   background: transparent;
   border: none;
   border-radius: 999px;
-  color: #d8dce7;
+  color: var(--text-primary);
   font-size: 12px;
   font-weight: 600;
   cursor: pointer;
@@ -114,7 +110,7 @@
 }
 
 .zoom-pill-label:hover {
-  background: rgba(255, 255, 255, 0.08);
+  background: color-mix(in srgb, var(--text-primary) 8%, transparent);
 }
 
 /* React Flow Controls positioning */
@@ -130,15 +126,15 @@
   position: absolute;
   bottom: 68px;
   right: 16px;
-  background: #12151d;
-  border: 1px solid #2b3242;
+  background: var(--bg-surface);
+  border: 1px solid var(--border-default);
   border-radius: 8px;
   box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
 }
 
 /* Edge styling for dashed curved edges */
 .react-flow__edge-path {
-  stroke: #7c6cf0;
+  stroke: var(--accent-primary);
   stroke-width: 2.2;
   stroke-dasharray: 6 4;
   fill: none;
@@ -147,25 +143,25 @@
 .react-flow__edge.selected .react-flow__edge-path,
 .react-flow__edge:focus .react-flow__edge-path,
 .react-flow__edge:focus-visible .react-flow__edge-path {
-  stroke: #a78bfa;
+  stroke: var(--accent-primary);
   stroke-width: 2.6;
 }
 
 .edge-active .react-flow__edge-path,
 .react-flow__edge.edge-active .react-flow__edge-path {
-  stroke: #a78bfa;
+  stroke: var(--accent-primary);
   stroke-dasharray: 6 4;
   animation: edge-pulse 1.2s ease-in-out infinite;
 }
 
 @keyframes edge-pulse {
   0%, 100% {
-    stroke: #60a5fa;
+    stroke: var(--accent-primary);
     stroke-width: 2.2;
     opacity: 1;
   }
   50% {
-    stroke: #3b82f6;
+    stroke: var(--accent-primary);
     stroke-width: 2.6;
     opacity: 0.7;
   }
@@ -213,15 +209,15 @@
 .react-flow__node-terminal:hover {
   box-shadow: 
     0 8px 24px rgba(0, 0, 0, 0.4),
-    0 4px 12px rgba(139, 92, 246, 0.25),
-    inset 0 0 1px rgba(139, 92, 246, 0.2);
+    0 4px 12px color-mix(in srgb, var(--accent-primary) 25%, transparent),
+    inset 0 0 1px color-mix(in srgb, var(--accent-primary) 20%, transparent);
   transform: translateY(-2px);
 }
 
 .react-flow__node-terminal.selected {
   box-shadow: 
-    0 0 0 2px rgba(139, 92, 246, 0.6),
-    0 8px 28px rgba(139, 92, 246, 0.25),
+    0 0 0 2px color-mix(in srgb, var(--accent-primary) 60%, transparent),
+    0 8px 28px color-mix(in srgb, var(--accent-primary) 25%, transparent),
     0 4px 12px rgba(0, 0, 0, 0.4);
 }
 
@@ -247,7 +243,7 @@
 }
 
 .sticky-note-node.selected .sticky-note-container {
-  box-shadow: 0 0 0 2px #3b82f6, 0 8px 24px rgba(0, 0, 0, 0.4);
+  box-shadow: 0 0 0 2px var(--accent-primary), 0 8px 24px rgba(0, 0, 0, 0.4);
 }
 
 .sticky-note-header {
@@ -291,7 +287,7 @@
 }
 
 .sticky-note-text.editing {
-  background: rgba(255, 255, 255, 0.2);
+  background: color-mix(in srgb, var(--text-primary) 20%, transparent);
 }
 
 .sticky-note-text:focus {

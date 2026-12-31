@@ -1,3 +1,4 @@
+import { ThemeContext } from '../hooks/usePreferences';
 import React, { useCallback, useRef, useState } from 'react';
 import {
   ReactFlow,
@@ -82,6 +83,7 @@ export function CanvasComponent({
   drawPreviewPath = null,
   drawPreviewColor = '#8b5cf6',
 }: CanvasComponentProps) {
+  const theme = React.useContext(ThemeContext);
   const internalRfRef = useRef<ReactFlowInstance<TerminalFlowNode, Edge> | null>(null);
   const finalRfRef = rfRef ?? internalRfRef;
   const [zoomLevel, setZoomLevel] = useState<number>(initialViewport.zoom);
@@ -118,10 +120,10 @@ export function CanvasComponent({
 
   const minimapNodeColor = useCallback((node: Node) => {
     if (node.type === 'terminal') {
-      return node.data?.running ? '#22c55e' : '#ef4444';
+      return node.data?.running ? 'var(--success)' : 'var(--danger)';
     }
-    return '#3b82f6';
-  }, []);
+    return theme.accent;
+  }, [theme.accent]);
 
   if (!loaded) {
     return null;
@@ -140,7 +142,7 @@ export function CanvasComponent({
         connectionMode={ConnectionMode.Loose}
         defaultEdgeOptions={{
           type: 'bezier',
-          style: { stroke: '#8b7bff', strokeWidth: 2.2, strokeDasharray: '6 4' },
+          style: { stroke: theme.accent, strokeWidth: 2.2, strokeDasharray: '6 4' },
         }}
         defaultViewport={initialViewport}
         onInit={handleInit}
@@ -153,7 +155,7 @@ export function CanvasComponent({
         minZoom={0.25}
         maxZoom={1.8}
       >
-        <Background gap={22} size={1} color="#242937" />
+        <Background gap={22} size={1} color={theme.canvasGrid} bgColor={theme.bgPrimary} />
         <Controls showInteractive={false} position="bottom-left" />
         {drawPreviewPath && (
           <ViewportComponent>
@@ -176,9 +178,10 @@ export function CanvasComponent({
         {showMinimap && (
           <MiniMap
             nodeColor={minimapNodeColor}
-            nodeStrokeColor={(node: Node) => (node.selected ? '#8b7bff' : '#2e3546')}
+            nodeStrokeColor={(node: Node) => (node.selected ? theme.accent : theme.border)}
             nodeBorderRadius={6}
-            maskColor="rgba(15, 17, 22, 0.6)"
+            bgColor={theme.bgSurface}
+            maskColor={theme.bgPrimary + '99'}
             pannable
             zoomable
             position="bottom-right"

@@ -1,27 +1,15 @@
-import React, { memo, useEffect, useState } from 'react';
-import { THEME_DEFAULTS, type ThemeConfig } from '../../shared/config';
+import React, { memo, useState } from 'react';
+import { THEME_DEFAULTS, type ThemeColors, type ThemeId } from '../../shared/config';
 
-export interface PreferencesModalProps {
-  isOpen: boolean;
+interface PreferencesModalProps {
   onClose: () => void;
-  onSave?: (prefs: PreferencesData) => void;
-  initialTheme?: string;
-  initialCustomColors?: Partial<CustomColors>;
-  initialPreferences?: Partial<PreferencesData>;
-}
-
-export interface CustomColors {
-  bgPrimary: string;
-  bgSecondary: string;
-  textPrimary: string;
-  textSecondary: string;
-  accent: string;
-  border: string;
+  onSave: (prefs: Partial<PreferencesData>) => void;
+  preferences: PreferencesData;
 }
 
 export interface PreferencesData {
-  theme: 'dark' | 'light' | 'high-contrast' | 'custom';
-  customColors?: CustomColors;
+  theme: ThemeId;
+  customColors?: Partial<ThemeColors>;
   compactLayout: boolean;
   autoSave: boolean;
   showTips: boolean;
@@ -29,87 +17,35 @@ export interface PreferencesData {
   showMinimap: boolean;
 }
 
-const initialCustomColors: CustomColors = {
-  bgPrimary: '#0d0f17',
-  bgSecondary: '#151928',
-  textPrimary: '#e8eaf2',
-  textSecondary: '#a8b0c8',
-  accent: '#8b5cf6',
-  border: '#2a3148',
+const colorLabels: Record<keyof ThemeColors, string> = {
+  bgPrimary: 'Fundo principal', bgSecondary: 'Fundo secundário', bgTertiary: 'Fundo terciário',
+  bgSurface: 'Superfícies', bgElevated: 'Painéis elevados', textPrimary: 'Texto principal',
+  textSecondary: 'Texto secundário', textMuted: 'Texto discreto', accent: 'Destaque',
+  border: 'Bordas', canvasGrid: 'Grade do canvas', terminalBg: 'Fundo do terminal',
+  terminalFg: 'Texto do terminal', terminalCursor: 'Cursor', terminalSelection: 'Seleção do terminal',
 };
 
 export const PreferencesModal = memo(function PreferencesModal({
-  isOpen,
-  onClose,
-  onSave,
-  initialTheme = 'dark',
-  initialCustomColors: initialCustom = {},
-  initialPreferences,
+  onClose, onSave, preferences,
 }: PreferencesModalProps) {
-  const [theme, setTheme] = useState<'dark' | 'light' | 'high-contrast' | 'custom'>(
-    initialTheme as any
-  );
-  const [customColors, setCustomColors] = useState<CustomColors>({
-    ...initialCustomColors,
-    ...initialCustom,
-  });
-  const [compactLayout, setCompactLayout] = useState(initialPreferences?.compactLayout ?? false);
-  const [autoSave, setAutoSave] = useState(initialPreferences?.autoSave ?? true);
-  const [showTips, setShowTips] = useState(initialPreferences?.showTips ?? true);
-  const [showZoomOverlay, setShowZoomOverlay] = useState(initialPreferences?.showZoomOverlay ?? true);
-  const [showMinimap, setShowMinimap] = useState(initialPreferences?.showMinimap ?? false);
-
-  // Sync current persisted preferences when modal opens
-  useEffect(() => {
-    if (isOpen) {
-      setTheme((initialPreferences?.theme ?? initialTheme) as any);
-      setCustomColors({
-        ...initialCustomColors,
-        ...initialCustom,
-      });
-      setCompactLayout(initialPreferences?.compactLayout ?? false);
-      setAutoSave(initialPreferences?.autoSave ?? true);
-      setShowTips(initialPreferences?.showTips ?? true);
-      setShowZoomOverlay(initialPreferences?.showZoomOverlay ?? true);
-      setShowMinimap(initialPreferences?.showMinimap ?? false);
-    }
-  }, [isOpen, initialTheme, initialCustom, initialPreferences]);
-
-  const handleThemeChange = (newTheme: ThemeConfig) => {
-    if (newTheme.id === 'custom') {
-      setTheme('custom');
-    } else {
-      setTheme(newTheme.id);
-      setCustomColors({
-        bgPrimary: newTheme.bgPrimary,
-        bgSecondary: newTheme.bgSecondary,
-        textPrimary: newTheme.textPrimary,
-        textSecondary: newTheme.textSecondary,
-        accent: newTheme.accent,
-        border: newTheme.border,
-      });
-    }
-  };
-
-  const handleCustomColorChange = (key: keyof CustomColors, value: string) => {
-    setCustomColors(prev => ({ ...prev, [key]: value }));
-  };
+  const { theme } = preferences;
+  const customColors = { ...THEME_DEFAULTS.custom, ...preferences.customColors };
+  const [compactLayout, setCompactLayout] = useState(preferences.compactLayout ?? false);
+  const [autoSave, setAutoSave] = useState(preferences.autoSave ?? true);
+  const [showTips, setShowTips] = useState(preferences.showTips ?? true);
+  const [showZoomOverlay, setShowZoomOverlay] = useState(preferences.showZoomOverlay ?? true);
+  const [showMinimap, setShowMinimap] = useState(preferences.showMinimap ?? false);
 
   const handleSave = () => {
-    const prefs: PreferencesData = {
-      theme,
-      customColors: theme === 'custom' ? customColors : undefined,
+    onSave({
       compactLayout,
       autoSave,
       showTips,
       showZoomOverlay,
       showMinimap,
-    };
-    onSave?.(prefs);
+    });
     onClose();
   };
-
-  if (!isOpen) return null;
 
   return (
     <div className="modal-backdrop" onClick={onClose}>
@@ -131,12 +67,13 @@ export const PreferencesModal = memo(function PreferencesModal({
           <div className="modal-section">
             <div className="modal-section-label">Tema</div>
             <div className="theme-picker-grid">
-              {Object.values(THEME_DEFAULTS).map((themeConfig) => (
+              {Object.values({ ...THEME_DEFAULTS, custom: customColors }).map((themeConfig) => (
                 <button
                   key={themeConfig.id}
                   type="button"
                   className={`theme-card ${theme === themeConfig.id ? 'active' : ''}`}
-                  onClick={() => handleThemeChange(themeConfig)}
+                  aria-pressed={theme === themeConfig.id}
+                  onClick={() => onSave({ theme: themeConfig.id })}
                   title={themeConfig.name}
                 >
                   <div
@@ -145,7 +82,8 @@ export const PreferencesModal = memo(function PreferencesModal({
                       background: `linear-gradient(135deg, ${themeConfig.bgPrimary} 0%, ${themeConfig.bgSecondary} 100%)`,
                     }}
                   >
-                    {themeConfig.name}
+                    <span style={{ color: themeConfig.textPrimary }}>Aa</span>
+                    <i style={{ background: themeConfig.accent }} />
                   </div>
                   <div className="theme-card-label">{themeConfig.name}</div>
                 </button>
@@ -157,23 +95,30 @@ export const PreferencesModal = memo(function PreferencesModal({
           {theme === 'custom' && (
             <div className="modal-section">
               <div className="modal-section-label">Cores Personalizadas</div>
-              {(['bgPrimary', 'bgSecondary', 'textPrimary', 'textSecondary', 'accent', 'border'] as const).map(
+              {(Object.keys(colorLabels) as (keyof ThemeColors)[]).map(
                 (key) => (
                   <div key={key} className="color-picker-row">
-                    <label htmlFor={`color-${key}`}>{key}</label>
+                    <label htmlFor={`color-${key}`}>{colorLabels[key]}</label>
                     <input
                       type="color"
                       id={`color-${key}`}
                       value={customColors[key]}
-                      onChange={(e) => handleCustomColorChange(key, e.target.value)}
+                      onChange={(e) => onSave({ customColors: { ...preferences.customColors, [key]: e.target.value } })}
                       aria-label={`Cor ${key}`}
                     />
                     <input
                       type="text"
-                      value={customColors[key]}
-                      onChange={(e) => handleCustomColorChange(key, e.target.value)}
-                      aria-label={`Cor ${key} hex`}
-                      style={{ flex: 1 }}
+                      key={customColors[key]}
+                      defaultValue={customColors[key]}
+                      aria-label={colorLabels[key] + ' em hexadecimal'}
+                      maxLength={7}
+                      onChange={e => {
+                        const value = e.target.value;
+                        if (/^#[0-9a-f]{6}$/i.test(value)) {
+                          onSave({ customColors: { ...preferences.customColors, [key]: value } });
+                        }
+                      }}
+                      onBlur={e => { e.target.value = customColors[key]; }}
                     />
                   </div>
                 )
@@ -263,7 +208,7 @@ export const PreferencesModal = memo(function PreferencesModal({
 
         <div className="modal-footer">
           <button type="button" className="btn-secondary" onClick={onClose}>
-            Cancelar
+            Fechar
           </button>
           <button type="button" className="btn-primary" onClick={handleSave}>
             Salvar

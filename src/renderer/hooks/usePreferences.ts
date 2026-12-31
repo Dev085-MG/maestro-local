@@ -1,133 +1,90 @@
-import { useEffect, useState, useCallback } from 'react';
-import { THEME_DEFAULTS, type ThemeConfig } from '../../shared/config';
-import { PreferencesData, CustomColors } from '../components/PreferencesModal';
+import { createContext, useCallback, useLayoutEffect, useMemo, useState } from 'react';
+import { THEME_DEFAULTS, type ThemeColors, type ThemeId } from '../../shared/config';
+import type { PreferencesData } from '../components/PreferencesModal';
 
-export interface UsePreferencesReturn {
-  theme: ThemeConfig;
-  preferences: PreferencesData;
-  setTheme: (themeId: 'dark' | 'light' | 'high-contrast' | 'custom') => void;
-  setCustomColors: (colors: Partial<CustomColors>) => void;
-  savePreferences: (prefs: Partial<PreferencesData>) => void;
-  hasSeenOnboarding: boolean;
-  markOnboardingSeen: () => void;
+export const ThemeContext = createContext(THEME_DEFAULTS.dark);
+
+const variables: Record<keyof ThemeColors, string> = {
+  bgPrimary: '--bg-primary',
+  bgSecondary: '--bg-secondary',
+  bgTertiary: '--bg-tertiary',
+  bgSurface: '--bg-surface',
+  bgElevated: '--bg-elevated',
+  textPrimary: '--text-primary',
+  textSecondary: '--text-secondary',
+  textMuted: '--text-muted',
+  accent: '--accent-primary',
+  border: '--border-default',
+  canvasGrid: '--canvas-grid',
+  terminalBg: '--terminal-bg',
+  terminalFg: '--terminal-fg',
+  terminalCursor: '--terminal-cursor',
+  terminalSelection: '--terminal-selection',
+};
+
+const defaults: PreferencesData = {
+  theme: 'dark', compactLayout: false, autoSave: true, showTips: true,
+  showZoomOverlay: true, showMinimap: false,
+};
+
+function readStored(key: string) {
+  try {
+    return JSON.parse(localStorage.getItem(key) ?? 'null');
+  } catch {
+    return null;
+  }
 }
 
-const STORAGE_KEYS = {
-  THEME: 'maestro-theme',
-  PREFERENCES: 'maestro-preferences',
-  CUSTOM_COLORS: 'maestro-custom-colors',
-  ONBOARDING: 'maestro-onboarding-seen',
-};
+function loadPreferences(): PreferencesData {
+  const saved = readStored('maestro-preferences');
+  const id = localStorage.getItem('maestro-theme') ?? saved?.theme;
+  const theme = typeof id === 'string' && Object.hasOwn(THEME_DEFAULTS, id) ? id as ThemeId : 'dark';
+  const colors = readStored('maestro-custom-colors') ?? saved?.customColors;
+  const customColors: Partial<ThemeColors> = {};
+  for (const key of Object.keys(variables) as (keyof ThemeColors)[]) {
+    if (typeof colors?.[key] === 'string' && /^#[\da-f]{6}$/i.test(colors[key])) customColors[key] = colors[key];
+  }
+  return { ...defaults, ...saved, theme, customColors };
+}
 
-const DEFAULT_PREFERENCES: PreferencesData = {
-  theme: 'dark',
-  compactLayout: false,
-  autoSave: true,
-  showTips: true,
-  showZoomOverlay: true,
-  showMinimap: false,
-};
+export function usePreferences() {
+  const [preferences, update] = useState(loadPreferences);
+  const [hasSeenOnboarding, setSeen] = useState(() => localStorage.getItem('maestro-onboarding-seen') === 'true');
+  const theme = useMemo(() => preferences.theme === 'custom'
+    ? { ...THEME_DEFAULTS.custom, ...preferences.customColors }
+    : THEME_DEFAULTS[preferences.theme], [preferences.theme, preferences.customColors]);
 
-export function usePreferences(): UsePreferencesReturn {
-  const [theme, setThemeState] = useState<ThemeConfig>(THEME_DEFAULTS.dark);
-  const [preferences, setPreferencesState] = useState<PreferencesData>(DEFAULT_PREFERENCES);
-  const [hasSeenOnboarding, setHasSeenOnboarding] = useState(false);
-
-  // Load from localStorage on mount
-  useEffect(() => {
-    const savedTheme = localStorage.getItem(STORAGE_KEYS.THEME) as string | null;
-    const savedPrefs = localStorage.getItem(STORAGE_KEYS.PREFERENCES);
-    const savedCustomColors = localStorage.getItem(STORAGE_KEYS.CUSTOM_COLORS);
-    const seenOnboarding = localStorage.getItem(STORAGE_KEYS.ONBOARDING);
-
-    const themeId = (savedTheme || 'dark') as 'dark' | 'light' | 'high-contrast' | 'custom';
-    
-    // Load custom colors if theme is custom
-    if (themeId === 'custom' && savedCustomColors) {
-      try {
-        const customColors = JSON.parse(savedCustomColors);
-        applyCustomColors(customColors);
-      } catch (e) {
-        console.error('Failed to parse custom colors:', e);
-      }
+  useLayoutEffect(() => {
+    const root = document.documentElement;
+    root.dataset.theme = theme.id;
+    for (const key of Object.keys(variables) as (keyof ThemeColors)[]) {
+      root.style.setProperty(variables[key], theme[key]);
     }
+    const luminance = (hex: string) => {
+      const [r, g, b] = hex.slice(1).match(/../g)!.map(pair => {
+        const v = parseInt(pair, 16) / 255;
+        return v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4;
+      });
+      return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+    };
+    root.style.colorScheme = luminance(theme.bgPrimary) > 0.179 ? 'light' : 'dark';
+    root.style.setProperty('--on-accent', luminance(theme.accent) > 0.179 ? '#000' : '#fff');
+  }, [theme]);
 
-    setThemeState(THEME_DEFAULTS[themeId] || THEME_DEFAULTS.dark);
+  useLayoutEffect(() => {
+    localStorage.setItem('maestro-preferences', JSON.stringify(preferences));
+    localStorage.setItem('maestro-theme', preferences.theme);
+    localStorage.setItem('maestro-custom-colors', JSON.stringify(preferences.customColors ?? {}));
+    document.documentElement.classList.toggle('compact-layout', preferences.compactLayout);
+  }, [preferences]);
 
-    if (savedPrefs) {
-      try {
-        const prefs = JSON.parse(savedPrefs);
-        setPreferencesState({ ...DEFAULT_PREFERENCES, ...prefs });
-      } catch (e) {
-        console.error('Failed to parse preferences:', e);
-      }
-    }
-
-    setHasSeenOnboarding(seenOnboarding === 'true');
-    applyTheme(themeId);
+  const savePreferences = useCallback((patch: Partial<PreferencesData>) => {
+    update(prev => ({ ...prev, ...patch }));
   }, []);
-
-  const setTheme = useCallback((themeId: 'dark' | 'light' | 'high-contrast' | 'custom') => {
-    localStorage.setItem(STORAGE_KEYS.THEME, themeId);
-    const newTheme = THEME_DEFAULTS[themeId] || THEME_DEFAULTS.dark;
-    setThemeState(newTheme);
-    applyTheme(themeId);
-
-    setPreferencesState(prev => ({
-      ...prev,
-      theme: themeId,
-    }));
-  }, []);
-
-  const setCustomColors = useCallback((colors: Partial<CustomColors>) => {
-    localStorage.setItem(STORAGE_KEYS.CUSTOM_COLORS, JSON.stringify(colors));
-    applyCustomColors(colors);
-  }, []);
-
-  const savePreferences = useCallback((prefs: Partial<PreferencesData>) => {
-    const updated = { ...preferences, ...prefs };
-    localStorage.setItem(STORAGE_KEYS.PREFERENCES, JSON.stringify(updated));
-    setPreferencesState(updated);
-
-    if (prefs.theme) {
-      setTheme(prefs.theme);
-    }
-    if (prefs.customColors && prefs.theme === 'custom') {
-      setCustomColors(prefs.customColors);
-    }
-    if (prefs.compactLayout !== undefined) {
-      document.documentElement.classList.toggle('compact-layout', prefs.compactLayout);
-    }
-  }, [preferences, setTheme, setCustomColors]);
-
+  const setTheme = useCallback((id: ThemeId) => savePreferences({ theme: id }), [savePreferences]);
   const markOnboardingSeen = useCallback(() => {
-    localStorage.setItem(STORAGE_KEYS.ONBOARDING, 'true');
-    setHasSeenOnboarding(true);
+    localStorage.setItem('maestro-onboarding-seen', 'true');
+    setSeen(true);
   }, []);
-
-  return {
-    theme,
-    preferences,
-    setTheme,
-    setCustomColors,
-    savePreferences,
-    hasSeenOnboarding,
-    markOnboardingSeen,
-  };
-}
-
-function applyTheme(themeId: string) {
-  document.documentElement.setAttribute('data-theme', themeId);
-}
-
-function applyCustomColors(colors: Partial<CustomColors>) {
-  const root = document.documentElement;
-  const css = root.style;
-
-  if (colors.bgPrimary) css.setProperty('--bg-primary', colors.bgPrimary);
-  if (colors.bgSecondary) css.setProperty('--bg-secondary', colors.bgSecondary);
-  if (colors.textPrimary) css.setProperty('--text-primary', colors.textPrimary);
-  if (colors.textSecondary) css.setProperty('--text-secondary', colors.textSecondary);
-  if (colors.accent) css.setProperty('--accent-primary', colors.accent);
-  if (colors.border) css.setProperty('--border-default', colors.border);
+  return { preferences, theme, setTheme, savePreferences, hasSeenOnboarding, markOnboardingSeen };
 }

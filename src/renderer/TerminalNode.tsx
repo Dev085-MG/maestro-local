@@ -1,3 +1,4 @@
+import { ThemeContext } from './hooks/usePreferences';
 import React, { memo, useEffect, useRef, useState } from 'react';
 import { Handle, NodeResizer, Position, type Node, type NodeProps } from '@xyflow/react';
 import { Terminal } from '@xterm/xterm';
@@ -27,6 +28,11 @@ export const TerminalNode = memo(function TerminalNode({
   data,
   selected,
 }: NodeProps<TerminalFlowNode>) {
+  const palette = React.useContext(ThemeContext);
+  const terminalTheme = React.useMemo(() => ({
+    background: palette.terminalBg, foreground: palette.terminalFg,
+    cursor: palette.terminalCursor, selectionBackground: palette.terminalSelection,
+  }), [palette]);
   const containerRef = useRef<HTMLDivElement | null>(null);
   const termRef = useRef<Terminal | null>(null);
   const fitRef = useRef<FitAddon | null>(null);
@@ -70,12 +76,7 @@ export const TerminalNode = memo(function TerminalNode({
       fontSize: 13,
       fontFamily: 'Consolas, "Cascadia Mono", "DejaVu Sans Mono", monospace',
       scrollback: 3000,
-      theme: {
-        background: '#101218',
-        foreground: '#e6e8ee',
-        cursor: '#60a5fa',
-        selectionBackground: 'rgba(59, 130, 246, 0.35)',
-      },
+      theme: terminalTheme,
     });
     const fit = new FitAddon();
     term.loadAddon(fit);
@@ -184,6 +185,10 @@ export const TerminalNode = memo(function TerminalNode({
     };
   }, [id]);
 
+  useEffect(() => {
+    if (termRef.current) termRef.current.options.theme = terminalTheme;
+  }, [terminalTheme]);
+
   // Restart PTY automatically when cwd or commandOverride changes after mount
   const prevCwdRef = useRef(data.cwd);
   const prevCmdRef = useRef(data.commandOverride);
@@ -259,8 +264,8 @@ export const TerminalNode = memo(function TerminalNode({
         minWidth={320}
         minHeight={220}
         isVisible={selected}
-        lineStyle={{ borderColor: '#3b82f6' }}
-        handleStyle={{ width: 9, height: 9, background: '#3b82f6', borderRadius: 2 }}
+        lineStyle={{ borderColor: 'var(--accent-primary)' }}
+        handleStyle={{ width: 9, height: 9, background: 'var(--accent-primary)', borderRadius: 2 }}
       />
 
       <Handle type="source" position={Position.Top} id="top" />
