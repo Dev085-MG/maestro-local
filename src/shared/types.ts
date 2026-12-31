@@ -79,6 +79,45 @@ export interface WorkspaceBranch {
   lastModified: number;
 }
 
+export interface WorkspaceSpace {
+  id: string;
+  name: string;
+  color?: string;
+}
+
+export interface WorkspaceMeta {
+  id: string;
+  name: string;
+  dir: string;
+  spaceId: string;
+  group?: string;
+  pinned?: boolean;
+  createdAt: number;
+  lastModified: number;
+}
+
+export interface WorkspaceCatalog {
+  activeId: string;
+  spaces: WorkspaceSpace[];
+  workspaces: WorkspaceMeta[];
+}
+
+export interface CreateWorkspaceInput {
+  name: string;
+  dir: string;
+  spaceId?: string;
+  group?: string;
+  cloneFromId?: string;
+}
+
+export interface UpdateWorkspaceMetaInput {
+  name?: string;
+  dir?: string;
+  spaceId?: string;
+  group?: string | null;
+  pinned?: boolean;
+}
+
 export interface BrokerSettings {
   paused: boolean;
   maxConsecutiveMessages: number;
@@ -130,9 +169,14 @@ export interface MaestroAPI {
   pickFolder: (defaultPath?: string) => Promise<string | null>;
 
   listWorkspaces: () => Promise<WorkspaceBranch[]>;
-  createWorkspace: (name: string) => Promise<WorkspaceBranch>;
-  switchWorkspace: (name: string) => Promise<WorkspaceState>;
-  deleteWorkspace: (name: string) => Promise<void>;
+  getWorkspaceCatalog: () => Promise<WorkspaceCatalog>;
+  createWorkspace: (input: string | CreateWorkspaceInput) => Promise<WorkspaceMeta>;
+  switchWorkspace: (idOrName: string) => Promise<WorkspaceState>;
+  updateWorkspaceMeta: (id: string, patch: UpdateWorkspaceMetaInput) => Promise<WorkspaceMeta>;
+  deleteWorkspace: (idOrName: string) => Promise<void>;
+  createSpace: (name: string, color?: string) => Promise<WorkspaceSpace>;
+  renameSpace: (id: string, name: string) => Promise<WorkspaceSpace>;
+  deleteSpace: (id: string) => Promise<void>;
 
   spawnPty: (opts: {
     nodeId: string;

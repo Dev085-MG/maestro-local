@@ -23,7 +23,12 @@ const api: MaestroAPI = {
   sendInitInstruction: nodeId => ipcRenderer.invoke('pty:instruct', nodeId),
 
   listWorkspaces: () => ipcRenderer.invoke('workspace:list'),
-  createWorkspace: (name: string) => ipcRenderer.invoke('workspace:create', name),
+  getWorkspaceCatalog: () => ipcRenderer.invoke('workspace:catalog'),
+  createWorkspace: input => ipcRenderer.invoke('workspace:create', input),
+  updateWorkspaceMeta: (id, patch) => ipcRenderer.invoke('workspace:updateMeta', id, patch),
+  createSpace: (name, color) => ipcRenderer.invoke('space:create', name, color),
+  renameSpace: (id, name) => ipcRenderer.invoke('space:rename', id, name),
+  deleteSpace: id => ipcRenderer.invoke('space:delete', id),
   switchWorkspace: (name: string) => ipcRenderer.invoke('workspace:switch', name),
   deleteWorkspace: (name: string) => ipcRenderer.invoke('workspace:delete', name),
 

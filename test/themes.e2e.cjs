@@ -10,6 +10,10 @@ async function run() {
   ipcMain.handle('workspace:load', () => ({
     version: 1, nodes: [node], edges: [], viewport: { x: 0, y: 0, zoom: 1 }, broker,
   }));
+  ipcMain.handle('workspace:catalog', () => ({
+    activeId: 'main', spaces: [{ id: 'default', name: 'Padrao' }],
+    workspaces: [{ id: 'main', name: 'Principal', dir: process.cwd(), spaceId: 'default', createdAt: 1, lastModified: 1 }],
+  }));
   ipcMain.handle('broker:status', () => broker);
   for (const channel of ['agents:list', 'workspace:list', 'broker:getLog']) ipcMain.handle(channel, () => []);
   for (const channel of ['workspace:save', 'broker:syncGraph']) ipcMain.handle(channel, () => {});

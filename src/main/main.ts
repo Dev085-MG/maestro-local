@@ -9,7 +9,7 @@ import type {
   AgentStatus,
   PersistedEdge,
   PersistedNode,
-  WorkspaceState,
+  WorkspaceState, CreateWorkspaceInput, UpdateWorkspaceMetaInput,
 } from '../shared/types';
 import { logger, setLogSink } from '../shared/logger';
 import {
@@ -30,7 +30,6 @@ let broker: IpcBroker | null = null;
 let ptyManager: PtyManager | null = null;
 let storage: LocalStorage | null = null;
 let cachedAgents: AgentStatus[] = [];
-let latestNodes: PersistedNode[] = [];
 
 function refreshAgents(): AgentStatus[] {
   const profiles = storage!.loadAgents();
@@ -232,11 +231,16 @@ async function bootstrap(): Promise<void> {
   });
 
   await broker.start();
-  const initialWorkspace = storage.loadWorkspace();
-  latestNodes = initialWorkspace.nodes;
-  broker.syncGraph(initialWorkspace.nodes, initialWorkspace.edges);
-  broker.setPaused(initialWorkspace.broker.paused);
-  broker.setMaxConsecutive(initialWorkspace.broker.maxConsecutiveMessages);
+  let currentWorkspace = storage.loadWorkspace();
+  function activateWorkspace(state: WorkspaceState): WorkspaceState {
+    currentWorkspace = state;
+    broker!.syncGraph(state.nodes, state.edges);
+    broker!.setPaused(state.broker.paused);
+    broker!.setMaxConsecutive(state.broker.maxConsecutiveMessages);
+    broker!.resetConsecutiveCount();
+    return state;
+  }
+  activateWorkspace(currentWorkspace);
 
   safeHandle('agents:list', () => cachedAgents);
 
@@ -250,23 +254,34 @@ async function bootstrap(): Promise<void> {
   safeHandle('workspace:load', () => storage!.loadWorkspace());
   safeHandle('workspace:save', (_e, state: WorkspaceState) => {
     storage!.saveWorkspace(state);
-    latestNodes = state.nodes;
+    currentWorkspace = state;
     broker!.syncGraph(state.nodes, state.edges);
   });
 
   safeHandle('workspace:list', () => storage!.listWorkspaces());
-  safeHandle('workspace:create', (_e, name: string) => storage!.createWorkspace(name));
-  safeHandle('workspace:switch', (_e, name: string) => {
-    const ws = storage!.switchWorkspace(name);
-    latestNodes = ws.nodes;
-    broker!.syncGraph(ws.nodes, ws.edges);
-    broker!.setPaused(ws.broker.paused);
-    broker!.setMaxConsecutive(ws.broker.maxConsecutiveMessages);
-    return ws;
+  safeHandle('workspace:catalog', () => storage!.getWorkspaceCatalog());
+  safeHandle('workspace:create', (_e, input: string | CreateWorkspaceInput) => storage!.createWorkspace(input));
+  safeHandle('workspace:switch', (_e, idOrName: string) => {
+    const state = storage!.switchWorkspace(idOrName, () => {
+      const { paused, maxConsecutiveMessages } = broker!.getStatus();
+      storage!.saveWorkspace({ ...currentWorkspace, broker: { paused, maxConsecutiveMessages } });
+      ptyManager!.killAll();
+    });
+    return activateWorkspace(state);
   });
-  safeHandle('workspace:delete', (_e, name: string) => {
-    storage!.deleteWorkspace(name);
+  safeHandle('workspace:updateMeta', (_e, id: string, patch: UpdateWorkspaceMetaInput) =>
+    storage!.updateWorkspaceMeta(id, patch));
+  safeHandle('workspace:delete', (_e, idOrName: string) => {
+    const previous = storage!.getCurrentBranch();
+    storage!.deleteWorkspace(idOrName);
+    if (previous !== storage!.getCurrentBranch()) {
+      ptyManager!.killAll();
+      activateWorkspace(storage!.loadWorkspace());
+    }
   });
+  safeHandle('space:create', (_e, name: string, color?: string) => storage!.createSpace(name, color));
+  safeHandle('space:rename', (_e, id: string, name: string) => storage!.renameSpace(id, name));
+  safeHandle('space:delete', (_e, id: string) => storage!.deleteSpace(id));
 
   safeHandle('dialog:pickFolder', async (_e, defaultPath?: string) => {
     const dialogOpts: Electron.OpenDialogOptions = {
@@ -334,7 +349,7 @@ async function bootstrap(): Promise<void> {
   });
 
   safeResultHandle('pty:instruct', async (_e, nodeId: string) => {
-    const node = latestNodes.find(n => n.id === nodeId);
+    const node = currentWorkspace.nodes.find(n => n.id === nodeId);
     if (!node) return { ok: false, error: 'No nao encontrado.' };
     const profile = findProfile(node.agentName);
     const peers = broker!.getConnectedPeers(nodeId);
@@ -354,7 +369,7 @@ async function bootstrap(): Promise<void> {
   });
 
   safeHandle('broker:syncGraph', (_e, nodes: PersistedNode[], edges: PersistedEdge[]) => {
-    latestNodes = nodes;
+    currentWorkspace = { ...currentWorkspace, nodes, edges };
     for (const n of nodes) {
       ptyManager!.updateLabel(n.id, n.label);
     }
@@ -393,7 +408,7 @@ async function bootstrap(): Promise<void> {
     }
 
     // Find first terminal to send from (or use focused/active terminal)
-    const fromNode = latestNodes[0];
+    const fromNode = currentWorkspace.nodes[0];
     if (!fromNode) {
       return { ok: false, error: 'Nenhum terminal disponivel para enviar.' };
     }

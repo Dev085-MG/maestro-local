@@ -1,11 +1,19 @@
 import fs from 'fs';
+import { randomUUID } from 'crypto';
 import os from 'os';
 import path from 'path';
 import type {
   AgentProfile,
+  PortalData,
+  ComputerUseData,
   PersistedEdge,
   PersistedNode,
   WorkspaceBranch,
+  WorkspaceCatalog,
+  WorkspaceMeta,
+  WorkspaceSpace,
+  CreateWorkspaceInput,
+  UpdateWorkspaceMetaInput,
   WorkspaceState,
 } from '../shared/types';
 import { DEFAULT_MAX_CONSECUTIVE_MESSAGES, WORKSPACES_DIR } from '../shared/config';
@@ -73,6 +81,41 @@ function parseNode(item: unknown, defaultCwd: string): PersistedNode | null {
   if (typeof item.commandOverride === 'string' && item.commandOverride.trim()) {
     node.commandOverride = item.commandOverride;
   }
+  if (item.type === 'terminal' || item.type === 'note' || item.type === 'shape' ||
+      item.type === 'portal' || item.type === 'computer') node.type = item.type;
+  if (node.type && node.type !== 'terminal') {
+    if (width !== undefined && width > 0) node.width = width;
+    if (height !== undefined && height > 0) node.height = height;
+    if (typeof item.cwd === 'string') node.cwd = item.cwd;
+    if (typeof item.agentName === 'string') node.agentName = item.agentName;
+  }
+  const data = item.data;
+  if (isRecord(data)) {
+    if (node.type === 'note' && typeof data.text === 'string') {
+      node.data = { text: data.text };
+      if (data.color === 'yellow' || data.color === 'purple' || data.color === 'blue') node.data.color = data.color;
+    } else if (node.type === 'shape' && typeof data.path === 'string' && typeof data.color === 'string' &&
+               typeof data.strokeWidth === 'number' && Number.isFinite(data.strokeWidth)) {
+      node.data = { path: data.path, color: data.color, strokeWidth: data.strokeWidth };
+      if (typeof data.fill === 'string') node.data.fill = data.fill;
+    } else if (node.type === 'portal') {
+      const portal: PortalData = {};
+      for (const key of ['url', 'appId', 'previewImage'] as const) {
+        if (typeof data[key] === 'string') portal[key] = data[key];
+      }
+      if (data.platform === 'web' || data.platform === 'android' || data.platform === 'app') portal.platform = data.platform;
+      node.data = portal;
+    } else if (node.type === 'computer') {
+      const computer: ComputerUseData = {};
+      for (const key of ['appId', 'lastAction'] as const) {
+        if (typeof data[key] === 'string') computer[key] = data[key];
+      }
+      for (const key of ['cursorX', 'cursorY'] as const) {
+        if (typeof data[key] === 'number' && Number.isFinite(data[key])) computer[key] = data[key];
+      }
+      node.data = computer;
+    }
+  }
   return node;
 }
 
@@ -121,19 +164,65 @@ export function createDefaultWorkspace(defaultCwd = os.homedir()): WorkspaceStat
   };
 }
 
-function sanitizeBranchName(name: string): string {
-  return String(name).trim().replace(/[^\w\-]/g, '_') || 'branch';
+function isSpace(v: unknown): v is WorkspaceSpace {
+  return isRecord(v) && typeof v.id === 'string' && typeof v.name === 'string' &&
+    (v.color === undefined || typeof v.color === 'string');
 }
 
-function workspaceFilePath(name: string): string {
-  return `workspace_${sanitizeBranchName(name)}.json`;
+function isWorkspaceMeta(v: unknown): v is WorkspaceMeta {
+  return isRecord(v) && typeof v.id === 'string' && /^[\w-]+$/.test(v.id) &&
+    typeof v.name === 'string' && typeof v.dir === 'string' && typeof v.spaceId === 'string' &&
+    finiteNumber(v.createdAt) !== undefined && finiteNumber(v.lastModified) !== undefined &&
+    (v.group === undefined || typeof v.group === 'string') && (v.pinned === undefined || typeof v.pinned === 'boolean');
+}
+
+function isCatalog(v: unknown): v is WorkspaceCatalog {
+  if (!isRecord(v) || !Array.isArray(v.spaces) || !v.spaces.every(isSpace) ||
+      !Array.isArray(v.workspaces) || !v.workspaces.every(isWorkspaceMeta)) return false;
+  const spaces = new Set(v.spaces.map(s => s.id));
+  const workspaces = new Set(v.workspaces.map(w => w.id));
+  return spaces.has('default') && spaces.size === v.spaces.length && workspaces.size === v.workspaces.length &&
+    typeof v.activeId === 'string' && workspaces.has(v.activeId) && v.workspaces.every(w => spaces.has(w.spaceId));
+}
+
+function uniqueName(value: string, entries: { id: string; name: string }[], except?: string): string {
+  if (typeof value !== 'string' || !value.trim()) throw new Error('Name is required.');
+  const name = value.trim();
+  if (entries.some(e => e.id !== except && (e.name.toLowerCase() === name.toLowerCase() || e.id === name))) {
+    throw new Error(`Name "${name}" already exists.`);
+  }
+  return name;
+}
+
+function existingDirectory(value: string): string {
+  if (typeof value !== 'string' || !value.trim()) throw new Error('Invalid workspace directory.');
+  const dir = path.resolve(value);
+  if (!fs.statSync(dir, { throwIfNoEntry: false })?.isDirectory()) throw new Error('Invalid workspace directory.');
+  return dir;
+}
+
+function findWorkspace(catalog: WorkspaceCatalog, value: string): WorkspaceMeta {
+  const workspace = catalog.workspaces.find(w => w.id === value) ??
+    catalog.workspaces.find(w => w.name.toLowerCase() === value.trim().toLowerCase());
+  if (!workspace) throw new Error('Workspace not found.');
+  return workspace;
+}
+
+function findSpace(catalog: WorkspaceCatalog, id: string): WorkspaceSpace {
+  const space = catalog.spaces.find(s => s.id === id);
+  if (!space) throw new Error('Space not found.');
+  return space;
 }
 
 function atomicWriteJson(filePath: string, data: unknown): void {
   fs.mkdirSync(path.dirname(filePath), { recursive: true });
-  const tmpPath = `${filePath}.${process.pid}.${Date.now()}.tmp`;
-  fs.writeFileSync(tmpPath, JSON.stringify(data, null, 2) + '\n', 'utf8');
-  fs.renameSync(tmpPath, filePath);
+  const tmpPath = `${filePath}.${randomUUID()}.tmp`;
+  try {
+    fs.writeFileSync(tmpPath, JSON.stringify(data, null, 2) + '\n', { encoding: 'utf8', flag: 'wx' });
+    fs.renameSync(tmpPath, filePath);
+  } finally {
+    fs.rmSync(tmpPath, { force: true });
+  }
 }
 
 export class LocalStorage {
@@ -141,75 +230,167 @@ export class LocalStorage {
   readonly agentsPath: string;
   readonly workspacesDir: string;
   private readonly defaultAgentsPath: string;
-  private currentBranch = 'main';
+  private readonly indexPath: string;
 
   constructor(dataDir: string, defaultAgentsPath: string) {
     this.dataDir = dataDir;
     this.agentsPath = path.join(dataDir, 'agents.json');
     this.workspacesDir = path.join(dataDir, WORKSPACES_DIR);
     this.defaultAgentsPath = defaultAgentsPath;
+    this.indexPath = path.join(this.workspacesDir, 'index.json');
     fs.mkdirSync(this.workspacesDir, { recursive: true });
+    if (!fs.existsSync(this.indexPath)) this.migrateCatalog();
+  }
+
+  private statePath(id: string): string {
+    return path.join(this.workspacesDir, `workspace_${id}.json`);
+  }
+
+  private migrateCatalog(): void {
+    const oldPath = path.join(this.dataDir, 'workspace.json');
+    if (!fs.existsSync(this.statePath('main')) && fs.existsSync(oldPath)) {
+      fs.copyFileSync(oldPath, this.statePath('main'));
+    }
+    const ids = new Set(['main']);
+    for (const file of fs.readdirSync(this.workspacesDir, { withFileTypes: true })) {
+      const match = /^workspace_([\w-]+)\.json$/.exec(file.name);
+      if (file.isFile() && match) ids.add(match[1]);
+    }
+    const workspaces: WorkspaceMeta[] = [];
+    for (const id of ids) {
+      const stats = fs.statSync(this.statePath(id), { throwIfNoEntry: false });
+      const dir = this.readState(id, os.homedir()).nodes[0]?.cwd || os.homedir();
+      let name = id === 'main' ? 'Principal' : id;
+      while (workspaces.some(w => w.name.toLowerCase() === name.toLowerCase())) name += ' (legado)';
+      workspaces.push({ id, name, dir, spaceId: 'default', createdAt: stats?.birthtimeMs ?? Date.now(),
+        lastModified: stats?.mtimeMs ?? Date.now() });
+    }
+    atomicWriteJson(this.indexPath, { activeId: 'main', spaces: [{ id: 'default', name: 'Padrao' }], workspaces });
+  }
+
+  getWorkspaceCatalog(): WorkspaceCatalog {
+    const value: unknown = JSON.parse(fs.readFileSync(this.indexPath, 'utf8'));
+    if (!isCatalog(value)) throw new Error('Invalid workspace catalog.');
+    return value;
   }
 
   getCurrentBranch(): string {
-    return this.currentBranch;
+    return this.getWorkspaceCatalog().activeId;
   }
 
   listWorkspaces(): WorkspaceBranch[] {
-    if (!fs.existsSync(this.workspacesDir)) return [];
-    const files = fs.readdirSync(this.workspacesDir);
-    return files
-      .filter(f => f.startsWith('workspace_') && f.endsWith('.json'))
-      .map(f => {
-        const fullPath = path.join(this.workspacesDir, f);
-        const stats = fs.statSync(fullPath);
-        const name = f.replace('workspace_', '').replace('.json', '');
-        return {
-          name,
-          path: fullPath,
-          createdAt: stats.birthtimeMs,
-          lastModified: stats.mtimeMs,
-        };
-      });
+    return this.getWorkspaceCatalog().workspaces.map(({ id, name, createdAt, lastModified }) =>
+      ({ name, path: this.statePath(id), createdAt, lastModified }));
   }
 
-  createWorkspace(name: string, defaultCwd = os.homedir()): WorkspaceBranch {
-    const sanitized = sanitizeBranchName(name);
-    const filePath = path.join(this.workspacesDir, workspaceFilePath(sanitized));
-    if (fs.existsSync(filePath)) {
-      throw new Error(`Workspace "${sanitized}" already exists.`);
+  createWorkspace(input: string | CreateWorkspaceInput): WorkspaceMeta {
+    const options: CreateWorkspaceInput = typeof input === 'string' ? { name: input, dir: os.homedir() } : input;
+    const catalog = this.getWorkspaceCatalog();
+    const name = uniqueName(options.name, catalog.workspaces);
+    const source = options.cloneFromId === undefined ? undefined : findWorkspace(catalog, options.cloneFromId);
+    const dir = options.dir === undefined ? source?.dir ?? os.homedir() : existingDirectory(options.dir);
+    const spaceId = options.spaceId ?? 'default';
+    findSpace(catalog, spaceId);
+    const state = source ? this.readState(source.id, source.dir) : createDefaultWorkspace(dir);
+    if (source) {
+      for (const node of state.nodes) {
+        if (node.type && node.type !== 'terminal') continue;
+        const relative = path.relative(source.dir, path.resolve(source.dir, node.cwd));
+        if (relative !== '..' && !relative.startsWith('..' + path.sep) && !path.isAbsolute(relative)) {
+          node.cwd = path.join(dir, relative);
+        }
+      }
     }
-    const state = createDefaultWorkspace(defaultCwd);
-    atomicWriteJson(filePath, state);
-    const stats = fs.statSync(filePath);
-    return {
-      name: sanitized,
-      path: filePath,
-      createdAt: stats.birthtimeMs,
-      lastModified: stats.mtimeMs,
-    };
+    const now = Date.now();
+    const meta: WorkspaceMeta = { id: randomUUID(), name, dir, spaceId, createdAt: now, lastModified: now };
+    if (options.group !== undefined) meta.group = options.group.trim() || undefined;
+    const target = this.statePath(meta.id);
+    atomicWriteJson(target, state);
+    try {
+      catalog.workspaces.push(meta);
+      atomicWriteJson(this.indexPath, catalog);
+    } catch (err) {
+      fs.rmSync(target, { force: true });
+      throw err;
+    }
+    return meta;
   }
 
-  switchWorkspace(name: string): WorkspaceState {
-    const sanitized = sanitizeBranchName(name);
-    const filePath = path.join(this.workspacesDir, workspaceFilePath(sanitized));
-    if (!fs.existsSync(filePath)) {
-      throw new Error(`Workspace "${sanitized}" not found.`);
+  switchWorkspace(idOrName: string, beforeSwitch?: () => void): WorkspaceState {
+    const catalog = this.getWorkspaceCatalog();
+    const target = findWorkspace(catalog, idOrName);
+    const state = this.readState(target.id, target.dir);
+    if (catalog.activeId !== target.id) {
+      beforeSwitch?.();
+      const updated = this.getWorkspaceCatalog();
+      updated.activeId = target.id;
+      atomicWriteJson(this.indexPath, updated);
     }
-    this.currentBranch = sanitized;
-    return this.loadWorkspace();
+    return state;
   }
 
-  deleteWorkspace(name: string): void {
-    const sanitized = sanitizeBranchName(name);
-    if (sanitized === 'main') throw new Error('Cannot delete main workspace.');
-    const filePath = path.join(this.workspacesDir, workspaceFilePath(sanitized));
-    if (fs.existsSync(filePath)) {
-      fs.unlinkSync(filePath);
+  updateWorkspaceMeta(id: string, patch: UpdateWorkspaceMetaInput): WorkspaceMeta {
+    const catalog = this.getWorkspaceCatalog();
+    const meta = findWorkspace(catalog, id);
+    if (patch.name !== undefined) meta.name = uniqueName(patch.name, catalog.workspaces, meta.id);
+    if (patch.dir !== undefined) meta.dir = existingDirectory(patch.dir);
+    if (patch.spaceId !== undefined) meta.spaceId = findSpace(catalog, patch.spaceId).id;
+    if (patch.group !== undefined) meta.group = patch.group?.trim() || undefined;
+    if (patch.pinned !== undefined) {
+      if (typeof patch.pinned !== 'boolean') throw new Error('Invalid pinned value.');
+      meta.pinned = patch.pinned;
     }
-    if (this.currentBranch === sanitized) {
-      this.currentBranch = 'main';
+    meta.lastModified = Date.now();
+    atomicWriteJson(this.indexPath, catalog);
+    return meta;
+  }
+
+  deleteWorkspace(idOrName: string): void {
+    const catalog = this.getWorkspaceCatalog();
+    const target = findWorkspace(catalog, idOrName);
+    if (catalog.workspaces.length === 1) throw new Error('Cannot delete the only workspace.');
+    catalog.workspaces = catalog.workspaces.filter(w => w.id !== target.id);
+    if (catalog.activeId === target.id) catalog.activeId = catalog.workspaces[0].id;
+    atomicWriteJson(this.indexPath, catalog);
+    try {
+      fs.rmSync(this.statePath(target.id), { force: true });
+    } catch (err) {
+      logger.warn('Could not remove deleted workspace file', { id: target.id, error: String(err) });
     }
+  }
+
+  createSpace(name: string, color?: string): WorkspaceSpace {
+    const catalog = this.getWorkspaceCatalog();
+    const space: WorkspaceSpace = { id: randomUUID(), name: uniqueName(name, catalog.spaces) };
+    if (color !== undefined) {
+      if (typeof color !== 'string') throw new Error('Invalid space color.');
+      space.color = color;
+    }
+    catalog.spaces.push(space);
+    atomicWriteJson(this.indexPath, catalog);
+    return space;
+  }
+
+  renameSpace(id: string, name: string): WorkspaceSpace {
+    const catalog = this.getWorkspaceCatalog();
+    const space = findSpace(catalog, id);
+    space.name = uniqueName(name, catalog.spaces, id);
+    atomicWriteJson(this.indexPath, catalog);
+    return space;
+  }
+
+  deleteSpace(id: string): void {
+    const catalog = this.getWorkspaceCatalog();
+    findSpace(catalog, id);
+    if (id === 'default') throw new Error('Cannot delete default space.');
+    catalog.spaces = catalog.spaces.filter(s => s.id !== id);
+    for (const workspace of catalog.workspaces) {
+      if (workspace.spaceId === id) {
+        workspace.spaceId = 'default';
+        workspace.lastModified = Date.now();
+      }
+    }
+    atomicWriteJson(this.indexPath, catalog);
   }
 
   ensureAgentsFile(): string {
@@ -257,20 +438,14 @@ export class LocalStorage {
     return [{ name: 'Shell', command: '', pasteMode: 'plain', enterDelayMs: 60 }];
   }
 
-  loadWorkspace(defaultCwd = os.homedir()): WorkspaceState {
-    let targetPath = path.join(this.workspacesDir, workspaceFilePath(this.currentBranch));
+  loadWorkspace(defaultCwd?: string): WorkspaceState {
+    const catalog = this.getWorkspaceCatalog();
+    const active = findWorkspace(catalog, catalog.activeId);
+    return this.readState(active.id, defaultCwd ?? active.dir);
+  }
 
-    // Migration: if main doesn't exist, try to copy old workspace.json
-    if (this.currentBranch === 'main' && !fs.existsSync(targetPath)) {
-      const oldPath = path.join(this.dataDir, 'workspace.json');
-      if (fs.existsSync(oldPath)) {
-        fs.mkdirSync(this.workspacesDir, { recursive: true });
-        fs.copyFileSync(oldPath, targetPath);
-      } else {
-        return createDefaultWorkspace(defaultCwd);
-      }
-    }
-
+  private readState(id: string, defaultCwd: string): WorkspaceState {
+    const targetPath = this.statePath(id);
     if (!fs.existsSync(targetPath)) {
       return createDefaultWorkspace(defaultCwd);
     }
@@ -329,7 +504,10 @@ export class LocalStorage {
   }
 
   saveWorkspace(state: WorkspaceState): void {
-    const targetPath = path.join(this.workspacesDir, workspaceFilePath(this.currentBranch));
-    atomicWriteJson(targetPath, state);
+    const catalog = this.getWorkspaceCatalog();
+    const active = findWorkspace(catalog, catalog.activeId);
+    atomicWriteJson(this.statePath(active.id), state);
+    active.lastModified = Date.now();
+    atomicWriteJson(this.indexPath, catalog);
   }
 }

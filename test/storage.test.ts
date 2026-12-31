@@ -101,6 +101,71 @@ export function runStorageTests() {
     assert.deepStrictEqual(sanitized.viewport, { x: 0, y: 0, zoom: 1 });
     assert.strictEqual(sanitized.broker.maxConsecutiveMessages, 6);
 
+    const legacyDir = path.join(tmpDir, 'legacy');
+    const workspaceDir = path.join(legacyDir, 'workspaces');
+    const sourceDir = path.join(tmpDir, 'project');
+    const cloneDir = path.join(tmpDir, 'clone');
+    const outside = sourceDir + '-other';
+    fs.mkdirSync(workspaceDir, { recursive: true });
+    fs.mkdirSync(sourceDir);
+    fs.mkdirSync(cloneDir);
+    const original = structuredClone(saved);
+    original.nodes[0].cwd = sourceDir;
+    original.nodes[1].cwd = path.join(sourceDir, 'nested');
+    original.nodes[2].cwd = outside;
+    original.nodes[3] = { ...original.nodes[3], type: 'note', data: { text: 'Keep this', color: 'blue' },
+      cwd: sourceDir, width: 230, height: 160 };
+    for (const id of ['main', 'older']) {
+      fs.writeFileSync(path.join(workspaceDir, `workspace_${id}.json`), JSON.stringify(original));
+    }
+
+    const migrated = new LocalStorage(legacyDir, defaultAgents);
+    const catalog = migrated.getWorkspaceCatalog();
+    assert.equal(catalog.activeId, 'main');
+    assert.deepEqual(catalog.spaces, [{ id: 'default', name: 'Padrao' }]);
+    assert.deepEqual(catalog.workspaces.map(w => [w.id, w.name, w.dir]), [
+      ['main', 'Principal', sourceDir], ['older', 'older', sourceDir],
+    ]);
+    assert.deepEqual(JSON.parse(fs.readFileSync(path.join(workspaceDir, 'index.json'), 'utf8')), catalog);
+    assert.equal(migrated.listWorkspaces()[0].path, path.join(workspaceDir, 'workspace_main.json'));
+    migrated.deleteWorkspace('older');
+    assert.throws(() => migrated.deleteWorkspace('Principal'), /only workspace/);
+    assert.throws(() => migrated.createWorkspace('PRINCIPAL'), /already exists/);
+    assert.throws(() => migrated.createWorkspace({ name: 'Invalid', dir: outside }), /directory/);
+    assert.throws(() => migrated.createWorkspace({ name: 'Invalid', dir: defaultAgents }), /directory/);
+
+    const space = migrated.createSpace('Projetos', '#112233');
+    const clone = migrated.createWorkspace({ name: 'Cópia', dir: cloneDir, cloneFromId: 'main', spaceId: space.id, group: 'Grupo' });
+    assert.equal(clone.group, 'Grupo');
+    assert.equal(clone.spaceId, space.id);
+    assert.equal(migrated.getCurrentBranch(), 'main');
+    const expected = structuredClone(original);
+    expected.nodes[0].cwd = cloneDir;
+    expected.nodes[1].cwd = path.join(cloneDir, 'nested');
+    assert.deepEqual(migrated.switchWorkspace('CÓPIA'), expected);
+    assert.equal(new LocalStorage(legacyDir, defaultAgents).getCurrentBranch(), clone.id);
+    assert.deepEqual(migrated.switchWorkspace('main'), original);
+
+    assert.throws(() => migrated.updateWorkspaceMeta(clone.id, { name: 'principal' }), /already exists/);
+    const other = migrated.createSpace('Outro');
+    assert.equal(migrated.renameSpace(other.id, 'Arquivo').name, 'Arquivo');
+    const edited = migrated.updateWorkspaceMeta(clone.id, {
+      name: 'Nova', pinned: true, group: 'Novo', spaceId: other.id, dir: sourceDir,
+    });
+    assert.deepEqual([edited.name, edited.group, edited.pinned, edited.spaceId, edited.dir],
+      ['Nova', 'Novo', true, other.id, sourceDir]);
+    assert.equal(migrated.updateWorkspaceMeta(clone.id, { group: null, pinned: false }).pinned, false);
+    assert.throws(() => migrated.deleteSpace('default'));
+    migrated.deleteSpace(other.id);
+    const moved = migrated.getWorkspaceCatalog().workspaces.find(w => w.id === clone.id);
+    assert.equal(moved?.spaceId, 'default');
+    assert.equal(moved?.group, undefined);
+    migrated.deleteWorkspace('main');
+    const restarted = new LocalStorage(legacyDir, defaultAgents);
+    assert.equal(restarted.getCurrentBranch(), clone.id);
+    assert.deepEqual(restarted.loadWorkspace(), expected);
+    assert.throws(() => restarted.deleteWorkspace(clone.id), /only workspace/);
+
     console.log('  [ok] storage.test.ts');
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });

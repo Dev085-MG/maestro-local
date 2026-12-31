@@ -36,6 +36,7 @@ import { MainArea } from './components/MainArea';
 import { CanvasComponent } from './components/CanvasComponent';
 import { PromptComposer } from './components/PromptComposer';
 import { MessageLogDrawer } from './components/MessageLogDrawer';
+import { WorkspaceSidebar } from './components/WorkspaceSidebar';
 import { useWorkspace } from './WorkspaceContext';
 import { THEME_DEFAULTS, type ThemeId } from '../shared/config';
 import { ThemeContext, usePreferences } from './hooks/usePreferences';
@@ -161,7 +162,7 @@ function toPersistedEdges(edges: Edge[]): PersistedEdge[] {
 }
 
 export function App() {
-  const { workspace, setWorkspace, loaded } = useWorkspace();
+  const { workspace, setWorkspace, loaded, catalog, activeWorkspace, refreshCatalog } = useWorkspace();
   const {
     theme, setTheme, preferences,
     savePreferences,
@@ -195,6 +196,7 @@ export function App() {
   const [logStatusFilter, setLogStatusFilter] = useState<string>('all');
   const [activeEdgeIds, setActiveEdgeIds] = useState<Set<string>>(new Set());
   const [toast, setToast] = useState<string | null>(null);
+  const [showSidebar, setShowSidebar] = useState(false);
   const [showComposer, setShowComposer] = useState(false);
   const [showPrefs, setShowPrefs] = useState(false);
   const [showShortcuts, setShowShortcuts] = useState(false);
@@ -219,6 +221,7 @@ export function App() {
   const viewportRef = useRef<Viewport>({ x: 0, y: 0, zoom: 1 });
   const defaultCwdRef = useRef<string>('');
   const saveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const dirtyRef = useRef(false);
   const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const showToast = useCallback((msg: string) => {
@@ -465,14 +468,18 @@ export function App() {
     const pEdges = toPersistedEdges(edges);
     window.maestro.syncGraph(pNodes, pEdges);
     if (saveTimerRef.current) clearTimeout(saveTimerRef.current);
-    saveTimerRef.current = setTimeout(() => {
+    dirtyRef.current = true;
+    const timer = setTimeout(() => {
       const state: WorkspaceState = {
         version: 1, nodes: pNodes, edges: pEdges, viewport: viewportRef.current,
         broker: { paused: brokerStatus.paused, maxConsecutiveMessages: brokerStatus.maxConsecutiveMessages },
       };
-      window.maestro.saveWorkspace(state);
+      void window.maestro.saveWorkspace(state).then(() => {
+        if (saveTimerRef.current === timer) dirtyRef.current = false;
+      });
       setWorkspace(state);
     }, 250);
+    saveTimerRef.current = timer;
   }, [nodes, edges, brokerStatus.paused, brokerStatus.maxConsecutiveMessages, canvasReady, setWorkspace]);
 
   const handleConnect = useCallback((connection: Connection) => {
@@ -496,11 +503,11 @@ export function App() {
     const id = `node-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
     const label = nextUniqueLabel(agentName, nodes);
     const persisted: PersistedNode = {
-      id, label, agentName, cwd: nodes[nodes.length - 1]?.data.cwd || defaultCwdRef.current || '',
+      id, label, agentName, cwd: activeWorkspace?.dir || nodes[nodes.length - 1]?.data.cwd || defaultCwdRef.current || '',
       x: 100 + Math.random() * 200, y: 100 + Math.random() * 200, width: 540, height: 360, type: 'terminal',
     };
     setNodes(curr => [...curr, buildFlowNode(persisted, edges, new Map(nodes.map(n => [n.id, n.data.label])), terminalIdSet([...nodes, persisted]))]);
-  }, [pushHistory, installedAgents, selectedAgent, nodes, edges, buildFlowNode, setNodes]);
+  }, [pushHistory, installedAgents, selectedAgent, nodes, edges, buildFlowNode, setNodes, activeWorkspace]);
 
   const handleAddNote = useCallback(() => {
     pushHistory();
@@ -530,9 +537,33 @@ export function App() {
     showToast('Terminais organizados em grade.');
   }, [pushHistory, nodes, setNodes, showToast]);
 
-  const handleSwitchBranch = useCallback(async (name: string) => {
+  const flushPendingSave = useCallback(async () => {
+    const hadPendingTimer = saveTimerRef.current !== null;
+    if (saveTimerRef.current) {
+      clearTimeout(saveTimerRef.current);
+      saveTimerRef.current = null;
+    }
+    if (!hadPendingTimer && !dirtyRef.current) return;
+    const state: WorkspaceState = {
+      version: 1,
+      nodes: toPersistedNodes(nodesRef.current),
+      edges: toPersistedEdges(edgesRef.current),
+      viewport: viewportRef.current,
+      broker: {
+        paused: brokerStatus.paused,
+        maxConsecutiveMessages: brokerStatus.maxConsecutiveMessages,
+      },
+    };
+    await window.maestro.saveWorkspace(state);
+    setWorkspace(state);
+    dirtyRef.current = false;
+  }, [brokerStatus.paused, brokerStatus.maxConsecutiveMessages, setWorkspace]);
+
+  const handleSwitchWorkspace = useCallback(async (id: string) => {
+    if (!id || id === activeWorkspace?.id) return;
     try {
-      const ws = await window.maestro.switchWorkspace(name);
+      await flushPendingSave();
+      const ws = await window.maestro.switchWorkspace(id);
       setWorkspace(ws);
       const flowEdges: Edge[] = ws.edges.map(e => ({
         id: e.id,
@@ -551,11 +582,32 @@ export function App() {
       syncHistoryCounts();
       setInitialViewport(ws.viewport);
       viewportRef.current = ws.viewport;
-      showToast(`Alternado para branch: ${name}`);
+      dirtyRef.current = false;
+      const nextCatalog = await refreshCatalog().catch(() => null);
+      const meta =
+        nextCatalog?.workspaces.find(w => w.id === nextCatalog.activeId) ??
+        nextCatalog?.workspaces.find(w => w.id === id);
+      if (meta?.dir) defaultCwdRef.current = meta.dir;
+      showToast(`Alternado para workspace: ${meta?.name || id}`);
     } catch (err: any) {
-      showToast(err.message || 'Erro ao alternar branch');
+      showToast(err.message || 'Erro ao alternar workspace');
     }
-  }, [buildFlowNode, setNodes, setEdges, setWorkspace, showToast]);
+  }, [
+    activeWorkspace,
+    flushPendingSave,
+    buildFlowNode,
+    setNodes,
+    setEdges,
+    setWorkspace,
+    syncHistoryCounts,
+    refreshCatalog,
+    showToast,
+  ]);
+
+  // Keep default cwd in sync with the active workspace directory.
+  useEffect(() => {
+    if (activeWorkspace?.dir) defaultCwdRef.current = activeWorkspace.dir;
+  }, [activeWorkspace]);
 
   // Keyboard shortcuts Ctrl+1..9
   useEffect(() => {
@@ -564,16 +616,16 @@ export function App() {
         const num = parseInt(e.key, 10);
         if (num >= 1 && num <= 9) {
           e.preventDefault();
-          const list = await window.maestro.listWorkspaces();
-          if (list[num - 1]) {
-            await handleSwitchBranch(list[num - 1].name);
+          const target = catalog?.workspaces[num - 1];
+          if (target) {
+            await handleSwitchWorkspace(target.id);
           }
         }
       }
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [handleSwitchBranch]);
+  }, [handleSwitchWorkspace, catalog]);
 
   const handleReloadAgents = useCallback(async () => {
     const updated = await window.maestro.reloadAgents();
@@ -738,7 +790,16 @@ export function App() {
 
   const toolbarContent = (
     <div className="toolbar-group">
-      <span className="brand">Maestro</span>
+      <button
+        type="button"
+        className="workspace-pill-btn"
+        onClick={() => setShowSidebar(v => !v)}
+        aria-expanded={showSidebar}
+        title={activeWorkspace ? `${activeWorkspace.name} — ${activeWorkspace.dir}` : 'Workspaces'}
+      >
+        <span aria-hidden="true">☰</span>
+        <span className="workspace-pill-name">{activeWorkspace?.name || 'Maestro'}</span>
+      </button>
       <select aria-label="Agente" value={selectedAgent} onChange={e => setSelectedAgent(e.target.value)}>
         {installedAgents.map(a => <option key={a.name} value={a.name}>{a.name}</option>)}
       </select>
@@ -778,10 +839,19 @@ export function App() {
     >
       <MainArea>
         <div className="workspace-area">
+          {showSidebar && (
+            <WorkspaceSidebar
+              catalog={catalog}
+              activeId={catalog?.activeId ?? activeWorkspace?.id}
+              onSwitch={handleSwitchWorkspace}
+              onChanged={refreshCatalog}
+            />
+          )}
           <div className={`canvas-wrap ${drawMode ? 'draw-mode' : ''}`} onMouseDown={handleCanvasMouseDown} onMouseMove={handleCanvasMouseMove}>
             {loaded && (
               <ThemeContext.Provider value={theme}>
                 <CanvasComponent
+                  key={catalog?.activeId ?? 'default'}
                   nodes={nodes} edges={edges} renderedEdges={renderedEdges} loaded={loaded}
                   initialViewport={initialViewport} nodeTypes={nodeTypes} onNodesChange={onNodesChange}
                   onEdgesChange={onEdgesChange} onConnect={handleConnect}
