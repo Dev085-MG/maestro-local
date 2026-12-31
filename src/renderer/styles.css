@@ -835,6 +835,21 @@ code {
   gap: 8px;
   flex-wrap: wrap;
 }
+.toolbar-actions-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding-right: 4px;
+  border-right: 1px solid var(--border-subtle);
+}
+.toolbar-icon-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 30px;
+  padding: 0;
+}
 .brand {
   font-weight: 700;
   font-size: 14px;

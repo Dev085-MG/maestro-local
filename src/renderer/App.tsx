@@ -208,6 +208,13 @@ export function App() {
   const rfRef = useRef<any>(null);
   const nodesRef = useRef<any[]>(nodes);
   nodesRef.current = nodes;
+  const edgesRef = useRef<Edge[]>(edges);
+  edgesRef.current = edges;
+  const historyRef = useRef<{
+    past: Array<{ nodes: PersistedNode[]; edges: PersistedEdge[] }>;
+    future: Array<{ nodes: PersistedNode[]; edges: PersistedEdge[] }>;
+  }>({ past: [], future: [] });
+  const [historyCounts, setHistoryCounts] = useState({ past: 0, future: 0 });
   const hydratedRef = useRef(false);
   const viewportRef = useRef<Viewport>({ x: 0, y: 0, zoom: 1 });
   const defaultCwdRef = useRef<string>('');
@@ -219,6 +226,23 @@ export function App() {
     if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
     toastTimerRef.current = setTimeout(() => setToast(null), 3200);
   }, []);
+
+  const syncHistoryCounts = useCallback(() => {
+    setHistoryCounts({
+      past: historyRef.current.past.length,
+      future: historyRef.current.future.length,
+    });
+  }, []);
+
+  const pushHistory = useCallback(() => {
+    const snap = {
+      nodes: toPersistedNodes(nodesRef.current),
+      edges: toPersistedEdges(edgesRef.current),
+    };
+    const nextPast = [...historyRef.current.past.slice(-49), snap];
+    historyRef.current = { past: nextPast, future: [] };
+    syncHistoryCounts();
+  }, [syncHistoryCounts]);
 
   const installedAgents = useMemo(() => agents.filter(a => a.installed), [agents]);
 
@@ -291,11 +315,12 @@ export function App() {
   }, [setNodes]);
 
   const handleCloseNode = useCallback(async (nodeId: string) => {
+    pushHistory();
     const node = nodesRef.current.find(n => n.id === nodeId);
     if (node?.type === 'terminal') await window.maestro.killPty(nodeId);
     setNodes(curr => curr.filter(n => n.id !== nodeId));
     setEdges(curr => curr.filter(e => e.source !== nodeId && e.target !== nodeId));
-  }, [setNodes, setEdges]);
+  }, [pushHistory, setNodes, setEdges]);
 
   const buildFlowNode = useCallback(
     (p: PersistedNode, edgeList: Edge[], labelById?: Map<string, string>, terminalIds?: ReadonlySet<string>): any => {
@@ -452,13 +477,20 @@ export function App() {
 
   const handleConnect = useCallback((connection: Connection) => {
     if (!connection.source || !connection.target || connection.source === connection.target) return;
-    setEdges(curr => {
-      if (curr.some(e => (e.source === connection.source && e.target === connection.target) || (e.source === connection.target && e.target === connection.source))) return curr;
-      return addEdge({ ...connection, id: `edge-${connection.source}-${connection.target}-${Date.now()}` }, curr);
-    });
-  }, [setEdges]);
+    const exists = edgesRef.current.some(
+      e =>
+        (e.source === connection.source && e.target === connection.target) ||
+        (e.source === connection.target && e.target === connection.source)
+    );
+    if (exists) return;
+    pushHistory();
+    setEdges(curr =>
+      addEdge({ ...connection, id: `edge-${connection.source}-${connection.target}-${Date.now()}` }, curr)
+    );
+  }, [pushHistory, setEdges]);
 
   const handleAddTerminal = useCallback(() => {
+    pushHistory();
     const agent = installedAgents.find(a => a.name === selectedAgent) || installedAgents[0];
     const agentName = agent ? agent.name : 'Shell';
     const id = `node-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
@@ -468,9 +500,10 @@ export function App() {
       x: 100 + Math.random() * 200, y: 100 + Math.random() * 200, width: 540, height: 360, type: 'terminal',
     };
     setNodes(curr => [...curr, buildFlowNode(persisted, edges, new Map(nodes.map(n => [n.id, n.data.label])), terminalIdSet([...nodes, persisted]))]);
-  }, [installedAgents, selectedAgent, nodes, edges, buildFlowNode, setNodes]);
+  }, [pushHistory, installedAgents, selectedAgent, nodes, edges, buildFlowNode, setNodes]);
 
   const handleAddNote = useCallback(() => {
+    pushHistory();
     const id = `note-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
     const persisted: PersistedNode = {
       id, label: 'Note', agentName: '', cwd: '',
@@ -478,11 +511,12 @@ export function App() {
       data: { text: 'Nova nota', color: 'yellow' },
     };
     setNodes(curr => [...curr, buildFlowNode(persisted, edges)]);
-  }, [nodes, edges, buildFlowNode, setNodes]);
+  }, [pushHistory, nodes, edges, buildFlowNode, setNodes]);
 
   const handleArrangeGrid = useCallback(() => {
     const layoutNodes = nodes.filter(n => n.type !== 'shape');
     if (layoutNodes.length === 0) return;
+    pushHistory();
     const cols = Math.ceil(Math.sqrt(layoutNodes.length));
     const cellW = Math.max(...layoutNodes.map(n => (typeof n.style?.width === 'number' ? n.style.width : n.measured?.width) || 540)) + 32;
     const cellH = Math.max(...layoutNodes.map(n => (typeof n.style?.height === 'number' ? n.style.height : n.measured?.height) || 360)) + 32;
@@ -494,7 +528,7 @@ export function App() {
     }));
     requestAnimationFrame(() => rfRef.current?.fitView({ padding: 0.08, duration: 250 }));
     showToast('Terminais organizados em grade.');
-  }, [nodes, setNodes, showToast]);
+  }, [pushHistory, nodes, setNodes, showToast]);
 
   const handleSwitchBranch = useCallback(async (name: string) => {
     try {
@@ -513,6 +547,8 @@ export function App() {
       );
       setNodes(flowNodes);
       setEdges(flowEdges);
+      historyRef.current = { past: [], future: [] };
+      syncHistoryCounts();
       setInitialViewport(ws.viewport);
       viewportRef.current = ws.viewport;
       showToast(`Alternado para branch: ${name}`);
@@ -547,10 +583,103 @@ export function App() {
     showToast(`${inst.length} agente(s) instalado(s) detectado(s).`);
   }, [selectedAgent, showToast]);
 
-  const handleRemoveSelectedEdges = useCallback(() => {
-    const removeSet = new Set(edges.filter(e => e.selected).map(e => e.id));
-    if (removeSet.size > 0) setEdges(curr => curr.filter(e => !removeSet.has(e.id)));
-  }, [edges, setEdges]);
+  const restoreSnapshot = useCallback(
+    async (snap: { nodes: PersistedNode[]; edges: PersistedEdge[] }) => {
+      const nextIds = new Set(snap.nodes.map(n => n.id));
+      for (const curr of nodesRef.current) {
+        if (curr.type === 'terminal' && !nextIds.has(curr.id)) {
+          await window.maestro.killPty(curr.id);
+        }
+      }
+      const flowEdges: Edge[] = snap.edges.map(e => ({
+        id: e.id,
+        source: e.source,
+        target: e.target,
+        sourceHandle: e.sourceHandle ?? undefined,
+        targetHandle: e.targetHandle ?? undefined,
+      }));
+      const labelById = new Map(snap.nodes.map(n => [n.id, n.label]));
+      const flowNodes = snap.nodes.map(n =>
+        buildFlowNode(n, flowEdges, labelById, terminalIdSet(snap.nodes))
+      );
+      setNodes(flowNodes);
+      setEdges(flowEdges);
+    },
+    [buildFlowNode, setNodes, setEdges]
+  );
+
+  const handleUndo = useCallback(async () => {
+    const prev = historyRef.current.past.pop();
+    if (!prev) return;
+    historyRef.current.future.push({
+      nodes: toPersistedNodes(nodesRef.current),
+      edges: toPersistedEdges(edgesRef.current),
+    });
+    syncHistoryCounts();
+    await restoreSnapshot(prev);
+  }, [restoreSnapshot, syncHistoryCounts]);
+
+  const handleRedo = useCallback(async () => {
+    const next = historyRef.current.future.pop();
+    if (!next) return;
+    historyRef.current.past.push({
+      nodes: toPersistedNodes(nodesRef.current),
+      edges: toPersistedEdges(edgesRef.current),
+    });
+    syncHistoryCounts();
+    await restoreSnapshot(next);
+  }, [restoreSnapshot, syncHistoryCounts]);
+
+  const handleDeleteSelected = useCallback(async () => {
+    const selectedNodes = nodesRef.current.filter(n => n.selected);
+    const selectedEdgeIds = new Set(edgesRef.current.filter(e => e.selected).map(e => e.id));
+    if (selectedNodes.length === 0 && selectedEdgeIds.size === 0) return;
+
+    pushHistory();
+    const removedNodeIds = new Set(selectedNodes.map(n => n.id));
+    for (const node of selectedNodes) {
+      if (node.type === 'terminal') {
+        await window.maestro.killPty(node.id);
+      }
+    }
+    if (removedNodeIds.size > 0) {
+      setNodes(curr => curr.filter(n => !removedNodeIds.has(n.id)));
+    }
+    setEdges(curr =>
+      curr.filter(
+        e =>
+          !selectedEdgeIds.has(e.id) &&
+          !removedNodeIds.has(e.source) &&
+          !removedNodeIds.has(e.target)
+      )
+    );
+  }, [pushHistory, setNodes, setEdges]);
+
+  const hasSelection = useMemo(
+    () => nodes.some(n => n.selected) || edges.some(e => e.selected),
+    [nodes, edges]
+  );
+
+  // Canvas keyboard shortcuts: Undo (Ctrl+Z), Redo (Ctrl+Y / Ctrl+Shift+Z), Delete selected
+  useEffect(() => {
+    const handleCanvasShortcuts = (e: KeyboardEvent) => {
+      if (isTypingTarget(e)) return;
+      const mod = e.ctrlKey || e.metaKey;
+      const key = e.key.toLowerCase();
+      if (mod && !e.altKey && key === 'z' && !e.shiftKey) {
+        e.preventDefault();
+        void handleUndo();
+      } else if (mod && !e.altKey && (key === 'y' || (key === 'z' && e.shiftKey))) {
+        e.preventDefault();
+        void handleRedo();
+      } else if ((e.key === 'Delete' || e.key === 'Backspace') && !drawMode && hasSelection) {
+        e.preventDefault();
+        void handleDeleteSelected();
+      }
+    };
+    window.addEventListener('keydown', handleCanvasShortcuts);
+    return () => window.removeEventListener('keydown', handleCanvasShortcuts);
+  }, [handleUndo, handleRedo, handleDeleteSelected, drawMode, hasSelection]);
 
   const handleDraftChange = useCallback((terminalId: string, text: string) => {
     setDraftsByTerminal(prev => {
@@ -587,6 +716,7 @@ export function App() {
   const finishStroke = useCallback(() => {
     const finished = endDrawing();
     if (!finished) return;
+    pushHistory();
     const id = `shape-${Date.now()}`;
     const persisted: PersistedNode = {
       id, label: 'Shape', agentName: '', cwd: '',
@@ -596,7 +726,7 @@ export function App() {
     };
     setNodes(curr => [...curr, buildFlowNode(persisted, edges)]);
     // Draw mode stays active until the user exits it (button, Ctrl+D or Esc).
-  }, [endDrawing, edges, buildFlowNode, setNodes]);
+  }, [pushHistory, endDrawing, edges, buildFlowNode, setNodes]);
 
   // Listen on window so releasing the mouse outside the canvas still ends the stroke.
   useEffect(() => {
@@ -609,7 +739,7 @@ export function App() {
   const toolbarContent = (
     <div className="toolbar-group">
       <span className="brand">Maestro</span>
-      <select value={selectedAgent} onChange={e => setSelectedAgent(e.target.value)}>
+      <select aria-label="Agente" value={selectedAgent} onChange={e => setSelectedAgent(e.target.value)}>
         {installedAgents.map(a => <option key={a.name} value={a.name}>{a.name}</option>)}
       </select>
       <button type="button" className="primary" onClick={() => setShowComposer(true)}>Prompt</button>
@@ -619,19 +749,31 @@ export function App() {
         {drawMode ? '✏️ Desenho ON' : '✏️ Desenho'}
       </button>
       <button type="button" onClick={handleArrangeGrid} disabled={nodes.length < 2}>Organizar</button>
-      <select aria-label="Tema" title="Tema" value={theme.id} onChange={e => setTheme(e.target.value as ThemeId)}>
-        {Object.values(THEME_DEFAULTS).map(option => <option key={option.id} value={option.id}>{option.name}</option>)}
-      </select>
-      <button type="button" onClick={() => setShowPrefs(true)} title="Preferências (Ctrl+,)">⚙️</button>
-      {edges.some(e => e.selected) && (
-        <button type="button" className="danger" onClick={handleRemoveSelectedEdges}>Desconectar</button>
-      )}
     </div>
   );
 
   return (
     <AppContainer
-      header={<header className="toolbar">{toolbarContent}<Toolbar onNewNode={handleAddTerminal} onDeleteNode={handleRemoveSelectedEdges} onZoomIn={() => rfRef.current?.zoomIn()} onZoomOut={() => rfRef.current?.zoomOut()} onFitView={() => rfRef.current?.fitView()} canDelete={edges.some(e => e.selected)} /><div className="toolbar-group"><button type="button" onClick={() => setShowLog(v => !v)}>Log ({messageLog.length})</button></div></header>}
+      header={
+        <header className="toolbar">
+          {toolbarContent}
+          <div className="toolbar-group">
+            <Toolbar
+              onUndo={() => void handleUndo()}
+              onRedo={() => void handleRedo()}
+              onDeleteSelected={() => void handleDeleteSelected()}
+              canUndo={historyCounts.past > 0}
+              canRedo={historyCounts.future > 0}
+              canDelete={hasSelection}
+            />
+            <select aria-label="Tema" title="Tema" value={theme.id} onChange={e => setTheme(e.target.value as ThemeId)}>
+              {Object.values(THEME_DEFAULTS).map(option => <option key={option.id} value={option.id}>{option.name}</option>)}
+            </select>
+            <button type="button" onClick={() => setShowPrefs(true)} title="Preferências (Ctrl+,)" aria-label="Preferências">⚙️</button>
+            <button type="button" onClick={() => setShowLog(v => !v)}>Log ({messageLog.length})</button>
+          </div>
+        </header>
+      }
       footer={<footer className="hint-bar"><span>Maestro Local · Ctrl+? para atalhos · Ctrl+D modo desenho</span><span>{installedAgents.length} Agentes</span></footer>}
     >
       <MainArea>
@@ -643,7 +785,10 @@ export function App() {
                   nodes={nodes} edges={edges} renderedEdges={renderedEdges} loaded={loaded}
                   initialViewport={initialViewport} nodeTypes={nodeTypes} onNodesChange={onNodesChange}
                   onEdgesChange={onEdgesChange} onConnect={handleConnect}
-                  onEdgeDoubleClick={(_e, edge) => setEdges(curr => curr.filter(item => item.id !== edge.id))}
+                  onEdgeDoubleClick={(_e, edge) => {
+                    pushHistory();
+                    setEdges(curr => curr.filter(item => item.id !== edge.id));
+                  }}
                   onInit={instance => { rfRef.current = instance; }}
                   onMoveEnd={(_e, vp) => { viewportRef.current = vp; }}
                   showZoomOverlay={preferences.showZoomOverlay}
