@@ -17,6 +17,8 @@ import {
   WINDOW_WIDTH,
   WINDOW_HEIGHT,
 } from '../shared/config';
+import { createRotatingFileSink } from './fileLogger';
+import { guardedHandler, guardedResultHandler } from './ipcGuard';
 import { IpcBroker } from './ipcBroker';
 import { detectInstalledAgents } from './launch';
 import { PtyManager } from './ptyManager';
@@ -87,40 +89,9 @@ function buildPtyEnv(nodeId: string, label: string): Record<string, string> {
   };
 }
 
-const IPC_TIMEOUT_MS = 30_000;
 const MAX_LOG_BYTES = 5 * 1024 * 1024;
 
 type IpcHandler = Parameters<typeof ipcMain.handle>[1];
-
-function guardedHandler(channel: string, handler: IpcHandler, timeoutMs: number | null): IpcHandler {
-  return async (event, ...args) => {
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    let timedOut = false;
-    try {
-      const result = handler(event, ...args);
-      if (timeoutMs === null) return await result;
-      const deadline = new Promise<never>((_, reject) => {
-        timer = setTimeout(() => {
-          timedOut = true;
-          logger.warn('IPC handler timed out', { channel, timeoutMs });
-          reject(new Error(`IPC handler '${channel}' timed out after ${timeoutMs} ms`));
-        }, timeoutMs);
-      });
-      return await Promise.race([result, deadline]);
-    } catch (err) {
-      if (!timedOut) {
-        logger.error(`Unhandled exception in IPC handler '${channel}'`, {
-          channel,
-          error: err instanceof Error ? err.message : String(err),
-          stack: err instanceof Error ? err.stack : undefined,
-        });
-      }
-      throw err;
-    } finally {
-      clearTimeout(timer);
-    }
-  };
-}
 
 /**
  * Envolve handlers IPC de valor/void: registra exceções no logger e relança
@@ -129,7 +100,7 @@ function guardedHandler(channel: string, handler: IpcHandler, timeoutMs: number 
 function safeHandle(
   channel: string,
   handler: IpcHandler,
-  timeoutMs: number | null = IPC_TIMEOUT_MS
+  timeoutMs?: number | null
 ): void {
   ipcMain.handle(channel, guardedHandler(channel, handler, timeoutMs));
 }
@@ -140,16 +111,9 @@ function safeHandle(
 function safeResultHandle(
   channel: string,
   handler: IpcHandler,
-  timeoutMs: number | null = IPC_TIMEOUT_MS
+  timeoutMs?: number | null
 ): void {
-  const invoke = guardedHandler(channel, handler, timeoutMs);
-  ipcMain.handle(channel, async (event, ...args) => {
-    try {
-      return await invoke(event, ...args);
-    } catch (err: any) {
-      return { ok: false, error: err?.message || 'Internal error' };
-    }
-  });
+  ipcMain.handle(channel, guardedResultHandler(channel, handler, timeoutMs));
 }
 
 function createWindow(): void {
@@ -211,12 +175,7 @@ async function bootstrap(): Promise<void> {
   storage = new LocalStorage(dataDir, defaultAgentsPath);
 
   const logPath = path.join(dataDir, 'maestro.log');
-  setLogSink(line => {
-    fs.appendFileSync(logPath, line + '\n', { mode: 0o600 });
-    if (fs.statSync(logPath).size > MAX_LOG_BYTES) {
-      fs.renameSync(logPath, logPath + '.1');
-    }
-  });
+  setLogSink(createRotatingFileSink(logPath, MAX_LOG_BYTES));
   logger.info('Maestro starting', { version: app.getVersion(), isPackaged: app.isPackaged });
 
   cachedAgents = refreshAgents();

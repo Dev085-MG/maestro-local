@@ -35,6 +35,7 @@ import { AppContainer } from './components/AppContainer';
 import { MainArea } from './components/MainArea';
 import { CanvasComponent } from './components/CanvasComponent';
 import { PromptComposer } from './components/PromptComposer';
+import { MessageLogDrawer } from './components/MessageLogDrawer';
 import { useWorkspace } from './WorkspaceContext';
 import { usePreferences } from './hooks/usePreferences';
 import { useDrawMode } from './hooks/useDrawMode';
@@ -126,20 +127,6 @@ function toPersistedNodes(nodes: any[]): PersistedNode[] {
 
     return base;
   });
-}
-
-function csvEscape(value: string | number | undefined | null): string {
-  const s = value === undefined || value === null ? '' : String(value);
-  return /[",\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
-}
-
-function downloadTextFile(content: string, mimeType: string, filename: string): void {
-  const url = URL.createObjectURL(new Blob([content], { type: mimeType }));
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = filename;
-  a.click();
-  URL.revokeObjectURL(url);
 }
 
 function toPersistedEdges(edges: Edge[]): PersistedEdge[] {
@@ -540,41 +527,6 @@ export function App() {
     });
   }, []);
 
-  const filteredLog = useMemo(() => {
-    const q = logQuery.trim().toLowerCase();
-    return messageLog.filter(entry => {
-      if (logStatusFilter !== 'all' && entry.status !== logStatusFilter) return false;
-      if (!q) return true;
-      return [entry.fromName, entry.toName, entry.text, entry.reason ?? ''].some(s =>
-        s.toLowerCase().includes(q)
-      );
-    });
-  }, [messageLog, logQuery, logStatusFilter]);
-
-  const handleExportLogJson = useCallback(() => {
-    downloadTextFile(JSON.stringify(filteredLog, null, 2), 'application/json', 'maestro-log.json');
-  }, [filteredLog]);
-
-  const handleExportLogCsv = useCallback(() => {
-    const header = 'timestamp,fromId,fromName,toId,toName,text,status,reason';
-    const rows = filteredLog.map(entry =>
-      [
-        new Date(entry.timestamp).toISOString(),
-        entry.fromId,
-        entry.fromName,
-        entry.toId ?? '',
-        entry.toName,
-        entry.text,
-        entry.status,
-        entry.reason ?? '',
-      ]
-        .map(csvEscape)
-        .join(',')
-    );
-    // BOM so spreadsheet apps detect UTF-8 accents correctly
-    downloadTextFile('\uFEFF' + [header, ...rows].join('\n'), 'text/csv;charset=utf-8', 'maestro-log.csv');
-  }, [filteredLog]);
-
   const renderedEdges = useMemo<Edge[]>(() => edges.map(e => {
     const active = activeEdgeIds.has(e.id);
     return { ...e, animated: active, className: active ? 'edge-active' : undefined };
@@ -654,30 +606,16 @@ export function App() {
               />
             )}
           </div>
-          {showLog && <aside className="log-drawer">
-              <div className="log-header">
-                <span>Mensagens ({messageLog.length})</span>
-                <button type="button" className="icon-btn" onClick={handleExportLogJson} disabled={filteredLog.length === 0}>Exportar JSON</button>
-                <button type="button" className="icon-btn" onClick={handleExportLogCsv} disabled={filteredLog.length === 0}>Exportar CSV</button>
-                <button type="button" className="icon-btn" onClick={() => setShowLog(false)}>×</button>
-              </div>
-              <div className="log-list">
-                {messageLog.length === 0 ? (
-                  <div className="log-empty">Nenhuma mensagem ainda.</div>
-                ) : (
-                  [...messageLog].reverse().slice(0, 50).map(entry => (
-                    <div key={entry.id} className={`log-item status-${entry.status}`}>
-                      <div className="log-item-head">
-                        <span>{entry.fromName} → {entry.toName}</span>
-                        <span className="log-time">{new Date(entry.timestamp).toLocaleTimeString()}</span>
-                      </div>
-                      <div className="log-text">{entry.text}</div>
-                      {entry.reason && <div className="log-reason">{entry.reason}</div>}
-                    </div>
-                  ))
-                )}
-              </div>
-            </aside>}
+          {showLog && (
+            <MessageLogDrawer
+              messageLog={messageLog}
+              logQuery={logQuery}
+              logStatusFilter={logStatusFilter}
+              onLogQueryChange={setLogQuery}
+              onLogStatusFilterChange={setLogStatusFilter}
+              onClose={() => setShowLog(false)}
+            />
+          )}
           {toast && <div className="toast">{toast}</div>}
         </div>
       </MainArea>

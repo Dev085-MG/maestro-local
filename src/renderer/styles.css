@@ -696,20 +696,30 @@ code {
   display: flex;
   align-items: center;
   justify-content: space-between;
+  gap: 8px;
   padding: 10px 14px;
   border-bottom: 1px solid var(--border-subtle);
   font-weight: 600;
   color: var(--text-primary);
   background: #181d2e;
 }
-.log-controls {
+.log-header .log-title {
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+.log-header .icon-btn {
+  flex-shrink: 0;
+}
+.log-controls,
+.log-filters {
   display: flex;
   gap: 6px;
   padding: 8px 10px;
   border-bottom: 1px solid var(--border-subtle);
   flex-shrink: 0;
 }
-.log-controls input {
+.log-controls input,
+.log-filters input {
   flex: 1;
   min-width: 0;
   font: inherit;
@@ -720,7 +730,8 @@ code {
   padding: 5px 8px;
   height: 30px;
 }
-.log-controls select {
+.log-controls select,
+.log-filters select {
   font: inherit;
   background: #1f2640;
   color: #e6e8ee;
@@ -729,7 +740,9 @@ code {
   padding: 4px 6px;
   height: 30px;
 }
-.log-controls .icon-btn:disabled {
+.log-controls .icon-btn:disabled,
+.log-header .icon-btn:disabled,
+.log-filters .icon-btn:disabled {
   opacity: 0.45;
   cursor: default;
 }
