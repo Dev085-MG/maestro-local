@@ -563,9 +563,9 @@ export function App() {
         type: 'shape', data: shapeData,
       };
       setNodes(curr => [...curr, buildFlowNode(persisted, edges)]);
-      disableDrawMode();
+      // Draw mode stays active until the user exits it (button, Ctrl+D or Esc).
     }
-  }, [drawMode, endDrawing, edges, buildFlowNode, setNodes, disableDrawMode]);
+  }, [drawMode, endDrawing, edges, buildFlowNode, setNodes]);
 
   const toolbarContent = (
     <div className="toolbar-group">
