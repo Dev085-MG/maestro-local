@@ -10,7 +10,7 @@ import type {
   PersistedNode,
   WorkspaceState,
 } from '../shared/types';
-import { logger } from '../shared/logger';
+import { logger, setLogSink } from '../shared/logger';
 import {
   WINDOW_MIN_WIDTH,
   WINDOW_MIN_HEIGHT,
@@ -87,26 +87,51 @@ function buildPtyEnv(nodeId: string, label: string): Record<string, string> {
   };
 }
 
+const IPC_TIMEOUT_MS = 30_000;
+const MAX_LOG_BYTES = 5 * 1024 * 1024;
+
+type IpcHandler = Parameters<typeof ipcMain.handle>[1];
+
+function guardedHandler(channel: string, handler: IpcHandler, timeoutMs: number | null): IpcHandler {
+  return async (event, ...args) => {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let timedOut = false;
+    try {
+      const result = handler(event, ...args);
+      if (timeoutMs === null) return await result;
+      const deadline = new Promise<never>((_, reject) => {
+        timer = setTimeout(() => {
+          timedOut = true;
+          logger.warn('IPC handler timed out', { channel, timeoutMs });
+          reject(new Error(`IPC handler '${channel}' timed out after ${timeoutMs} ms`));
+        }, timeoutMs);
+      });
+      return await Promise.race([result, deadline]);
+    } catch (err) {
+      if (!timedOut) {
+        logger.error(`Unhandled exception in IPC handler '${channel}'`, {
+          channel,
+          error: err instanceof Error ? err.message : String(err),
+          stack: err instanceof Error ? err.stack : undefined,
+        });
+      }
+      throw err;
+    } finally {
+      clearTimeout(timer);
+    }
+  };
+}
+
 /**
  * Envolve handlers IPC de valor/void: registra exceções no logger e relança
  * para que Electron rejeite a Promise no renderer (preservando try/catch e MaestroAPI).
  */
 function safeHandle(
   channel: string,
-  handler: Parameters<typeof ipcMain.handle>[1]
+  handler: IpcHandler,
+  timeoutMs: number | null = IPC_TIMEOUT_MS
 ): void {
-  ipcMain.handle(channel, async (event, ...args) => {
-    try {
-      return await handler(event, ...args);
-    } catch (err: any) {
-      logger.error(`Unhandled exception in IPC handler '${channel}'`, {
-        channel,
-        error: err?.message || String(err),
-        stack: err?.stack,
-      });
-      throw err;
-    }
-  });
+  ipcMain.handle(channel, guardedHandler(channel, handler, timeoutMs));
 }
 
 /**
@@ -114,17 +139,14 @@ function safeHandle(
  */
 function safeResultHandle(
   channel: string,
-  handler: Parameters<typeof ipcMain.handle>[1]
+  handler: IpcHandler,
+  timeoutMs: number | null = IPC_TIMEOUT_MS
 ): void {
+  const invoke = guardedHandler(channel, handler, timeoutMs);
   ipcMain.handle(channel, async (event, ...args) => {
     try {
-      return await handler(event, ...args);
+      return await invoke(event, ...args);
     } catch (err: any) {
-      logger.error(`Unhandled exception in IPC handler '${channel}'`, {
-        channel,
-        error: err?.message || String(err),
-        stack: err?.stack,
-      });
       return { ok: false, error: err?.message || 'Internal error' };
     }
   });
@@ -187,6 +209,15 @@ async function bootstrap(): Promise<void> {
 
   const dataDir = path.join(app.getPath('userData'), 'maestro');
   storage = new LocalStorage(dataDir, defaultAgentsPath);
+
+  const logPath = path.join(dataDir, 'maestro.log');
+  setLogSink(line => {
+    fs.appendFileSync(logPath, line + '\n', { mode: 0o600 });
+    if (fs.statSync(logPath).size > MAX_LOG_BYTES) {
+      fs.renameSync(logPath, logPath + '.1');
+    }
+  });
+  logger.info('Maestro starting', { version: app.getVersion(), isPackaged: app.isPackaged });
 
   cachedAgents = refreshAgents();
 
@@ -272,7 +303,7 @@ async function bootstrap(): Promise<void> {
       : await dialog.showOpenDialog(dialogOpts);
     if (res.canceled || res.filePaths.length === 0) return null;
     return res.filePaths[0];
-  });
+  }, null);
 
   safeResultHandle('pty:spawn', (_e, opts) => {
     const profile = findProfile(opts.agentName);
@@ -402,7 +433,6 @@ async function bootstrap(): Promise<void> {
 }
 
 app.whenReady().then(() => {
-  logger.info('Maestro starting', { version: app.getVersion(), isPackaged: app.isPackaged });
   bootstrap();
 });
 
@@ -422,6 +452,9 @@ async function shutdownAndExit(): Promise<void> {
   await broker?.stop();
   app.exit(0);
 }
+
+process.on('SIGTERM', shutdownAndExit);
+process.on('SIGINT', shutdownAndExit);
 
 app.on('window-all-closed', () => {
   void shutdownAndExit();

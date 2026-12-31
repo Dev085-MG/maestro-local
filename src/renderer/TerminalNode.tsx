@@ -3,6 +3,8 @@ import { Handle, NodeResizer, Position, type Node, type NodeProps } from '@xyflo
 import { Terminal } from '@xterm/xterm';
 import { FitAddon } from '@xterm/addon-fit';
 import { subscribePtyData, subscribePtyExit } from './ptyBus';
+import { TerminalNodeHeader } from './components/TerminalNodeHeader';
+import { TerminalNodeFooter } from './components/TerminalNodeFooter';
 
 export interface TerminalNodeData extends Record<string, unknown> {
   label: string;
@@ -19,12 +21,6 @@ export interface TerminalNodeData extends Record<string, unknown> {
 }
 
 export type TerminalFlowNode = Node<TerminalNodeData, 'terminal'>;
-
-function shortPath(p: string): string {
-  const parts = p.split(/[\\/]+/).filter(Boolean);
-  if (parts.length <= 2) return p;
-  return `.../${parts.slice(-2).join('/')}`;
-}
 
 export const TerminalNode = memo(function TerminalNode({
   id,
@@ -112,7 +108,8 @@ export const TerminalNode = memo(function TerminalNode({
           .then(text => {
             if (text) window.maestro.inputPty(id, text);
           })
-          .catch(() => undefined);
+          .catch(() => undefined)
+          .finally(() => term.focus());
         return false;
       }
       return true;
@@ -268,105 +265,39 @@ export const TerminalNode = memo(function TerminalNode({
       <Handle type="source" position={Position.Bottom} id="bottom" />
       <Handle type="source" position={Position.Left} id="left" />
 
-      <div className="terminal-header">
-        <div className="terminal-title-group">
-          <span
-            className={`status-dot ${running ? 'running' : 'exited'}`}
-            title={running ? 'Em execucao' : 'Encerrado'}
-          />
-          {editingLabel ? (
-            <input
-              className="node-label-input nodrag"
-              value={draftLabel}
-              autoFocus
-              onChange={e => setDraftLabel(e.target.value)}
-              onBlur={commitLabel}
-              onKeyDown={e => {
-                if (e.key === 'Enter') commitLabel();
-                if (e.key === 'Escape') {
-                  setDraftLabel(data.label);
-                  setEditingLabel(false);
-                }
-              }}
-            />
-          ) : (
-            <button
-              type="button"
-              className="node-label-btn nodrag"
-              title="Clique para renomear (nome usado no comando enviar)"
-              onClick={() => setEditingLabel(true)}
-            >
-              {data.label}
-            </button>
-          )}
-          <span className="agent-badge">{data.agentName}</span>
-        </div>
-
-        <div className="terminal-actions nodrag">
-          <button
-            type="button"
-            className="icon-btn"
-            title="Enviar instrucao inicial sobre o comando enviar"
-            onClick={() => data.onInstruct(id)}
-          >
-            Instruir
-          </button>
-          <button
-            type="button"
-            className="icon-btn"
-            title="Definir comando personalizado para este terminal"
-            onClick={() => setEditingCmd(v => !v)}
-          >
-            Cmd
-          </button>
-          <button
-            type="button"
-            className="icon-btn"
-            title="Reiniciar processo do terminal"
-            onClick={handleRestart}
-          >
-            ↻
-          </button>
-          <button
-            type="button"
-            className={`icon-btn close${confirmClose ? ' confirm' : ''}`}
-            title={running ? 'Fechar terminal (processo em execucao)' : 'Fechar terminal'}
-            onClick={() => {
-              if (running && !confirmClose) {
-                setConfirmClose(true);
-                return;
-              }
-              data.onClose(id);
-            }}
-          >
-            {confirmClose ? 'Fechar?' : '×'}
-          </button>
-        </div>
-      </div>
-
-      <div className="terminal-meta nodrag">
-        <span
-          className={`meta-path${configFlash ? ' config-changed' : ''}`}
-          title={`Pasta de trabalho: ${data.cwd} (clique para alterar)`}
-          onClick={() => data.onChangeCwd(id)}
-        >
-          📁 {shortPath(data.cwd)}
-        </span>
-        <span
-          className="peer-hint"
-          title={
-            data.peerLabels.length > 0
-              ? `Enviar com: enviar <destino> "mensagem" — vizinhos: ${data.peerLabels.join(', ')}`
-              : 'Sem terminais conectados. Arraste uma linha ate outro terminal para liberar o enviar.'
+      <TerminalNodeHeader
+        label={data.label}
+        agentName={data.agentName}
+        running={running}
+        editingLabel={editingLabel}
+        draftLabel={draftLabel}
+        confirmClose={confirmClose}
+        onDraftLabelChange={setDraftLabel}
+        onStartEditLabel={() => setEditingLabel(true)}
+        onCommitLabel={commitLabel}
+        onCancelEditLabel={() => {
+          setDraftLabel(data.label);
+          setEditingLabel(false);
+        }}
+        onInstruct={() => data.onInstruct(id)}
+        onToggleCmd={() => setEditingCmd(v => !v)}
+        onRestart={handleRestart}
+        onCloseClick={() => {
+          if (running && !confirmClose) {
+            setConfirmClose(true);
+            return;
           }
-        >
-          {data.peerLabels.length > 0
-            ? `enviar → ${data.peerLabels.join(', ')}`
-            : data.peerCount === 0
-            ? 'Sem conexoes'
-            : `${data.peerCount} conexoes`}
-        </span>
-      </div>
+          data.onClose(id);
+        }}
+      />
+
+      <TerminalNodeFooter
+        cwd={data.cwd}
+        peerLabels={data.peerLabels}
+        peerCount={data.peerCount}
+        configFlash={configFlash}
+        onChangeCwd={() => data.onChangeCwd(id)}
+      />
 
       {!running && (
         <div className="exited-bar nodrag">

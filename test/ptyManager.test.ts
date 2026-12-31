@@ -94,6 +94,8 @@ export async function runPtyManagerTests() {
     for (const nodeId of ['a', 'b']) {
       assert.deepEqual(manager.spawnFresh({ ...opts, nodeId }), { ok: true });
     }
+    const shimRoot = path.dirname(shimDir);
+    fs.writeFileSync(path.join(shimRoot, 'orphan-shim'), 'test');
     manager.killAll();
     for (const nodeId of ['a', 'b']) assert.equal(manager.getSessionProfile(nodeId), undefined);
     for (const proc of processes.slice(2)) {
@@ -101,7 +103,7 @@ export async function runPtyManagerTests() {
       assert.equal(proc.data, undefined);
       assert.equal(proc.exit, undefined);
     }
-    assert.equal(fs.existsSync(path.dirname(shimDir)), false);
+    assert.equal(fs.existsSync(shimRoot), false);
   } finally {
     manager.killAll();
   }
