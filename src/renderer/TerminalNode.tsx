@@ -131,6 +131,7 @@ export const TerminalNode = memo(function TerminalNode({
     });
 
     const p = spawnParamsRef.current;
+    let cancelled = false;
     window.maestro
       .spawnPty({
         nodeId: id,
@@ -142,6 +143,7 @@ export const TerminalNode = memo(function TerminalNode({
         rows: term.rows || 24,
       })
       .then(res => {
+        if (cancelled) return;
         if (!res.ok) {
           setRunning(false);
           term.write(`\r\nNao foi possivel abrir: ${res.error || 'erro desconhecido'}\r\n`);
@@ -169,6 +171,7 @@ export const TerminalNode = memo(function TerminalNode({
     ro.observe(el);
 
     return () => {
+      cancelled = true;
       if (raf !== null) cancelAnimationFrame(raf);
       ro.disconnect();
       unsubData();

@@ -7,7 +7,7 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const outDir = path.join(__dirname, 'dist');
 
 async function verifyResources() {
-  const requiredFiles = ['bin/enviar.js', 'bin/enviar', 'agents.json'];
+  const requiredFiles = ['bin/enviar.js', 'bin/enviar', 'bin/enviar.cmd', 'agents.json'];
   for (const file of requiredFiles) {
     const fullPath = path.join(__dirname, file);
     if (!fs.existsSync(fullPath)) {

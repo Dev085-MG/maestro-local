@@ -5,6 +5,7 @@ import {
   Controls,
   MiniMap,
   ConnectionMode,
+  ViewportPortal as ViewportComponent,
   type ReactFlowInstance,
   type Node,
   type Edge,
@@ -51,6 +52,12 @@ export interface CanvasComponentProps {
   onToggleMinimap?: () => void;
   /** Oculta a pílula de zoom (pode ser reativada em Preferências). */
   onHideZoomOverlay?: () => void;
+  /** Modo desenho ativo: desabilita pan/drag de nós durante o traço. */
+  drawMode?: boolean;
+  /** SVG path (coords. de flow) do traço em andamento no modo desenho, p/ preview ao vivo. */
+  drawPreviewPath?: string | null;
+  /** Cor do traço de preview. */
+  drawPreviewColor?: string;
 }
 
 export function CanvasComponent({
@@ -71,6 +78,9 @@ export function CanvasComponent({
   showMinimap = false,
   onToggleMinimap,
   onHideZoomOverlay,
+  drawMode = false,
+  drawPreviewPath = null,
+  drawPreviewColor = '#8b5cf6',
 }: CanvasComponentProps) {
   const internalRfRef = useRef<ReactFlowInstance<TerminalFlowNode, Edge> | null>(null);
   const finalRfRef = rfRef ?? internalRfRef;
@@ -137,11 +147,32 @@ export function CanvasComponent({
         onMove={syncZoom}
         onMoveEnd={onMoveEnd}
         deleteKeyCode={null}
+        panOnDrag={!drawMode}
+        nodesDraggable={!drawMode}
+        elementsSelectable={!drawMode}
         minZoom={0.25}
         maxZoom={1.8}
       >
         <Background gap={22} size={1} color="#242937" />
         <Controls showInteractive={false} position="bottom-left" />
+        {drawPreviewPath && (
+          <ViewportComponent>
+            <svg
+              style={{ overflow: 'visible', pointerEvents: 'none', position: 'absolute', left: 0, top: 0 }}
+              aria-hidden="true"
+            >
+              <path
+                d={drawPreviewPath}
+                fill="none"
+                stroke={drawPreviewColor}
+                strokeWidth={2}
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                pointerEvents="none"
+              />
+            </svg>
+          </ViewportComponent>
+        )}
         {showMinimap && (
           <MiniMap
             nodeColor={minimapNodeColor}

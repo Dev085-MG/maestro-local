@@ -5,9 +5,14 @@ const IPC_TIMEOUT_MS = 30_000;
 export function guardedHandler<Args extends unknown[], R>(
   channel: string,
   handler: (...args: Args) => R,
-  timeoutMs: number | null = IPC_TIMEOUT_MS
+  timeoutMs: number | null = IPC_TIMEOUT_MS,
+  validateSender?: (event: Args[0]) => boolean
 ) {
   return async (...args: Args) => {
+    if (validateSender && !validateSender(args[0])) {
+      logger.warn('Blocked IPC sender', { channel });
+      throw new Error('Unauthorized IPC sender');
+    }
     let timer: ReturnType<typeof setTimeout> | undefined;
     let timedOut = false;
     try {
@@ -43,9 +48,10 @@ export function guardedHandler<Args extends unknown[], R>(
 export function guardedResultHandler<Args extends unknown[], R>(
   channel: string,
   handler: (...args: Args) => R,
-  timeoutMs?: number | null
+  timeoutMs?: number | null,
+  validateSender?: (event: Args[0]) => boolean
 ) {
-  const invoke = guardedHandler(channel, handler, timeoutMs);
+  const invoke = guardedHandler(channel, handler, timeoutMs, validateSender);
   return async (...args: Args) => {
     try {
       return await invoke(...args);

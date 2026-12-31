@@ -240,7 +240,8 @@ export class IpcBroker {
   }
 
   setMaxConsecutive(limit: number): BrokerStatus {
-    this.maxConsecutiveMessages = Math.max(1, Math.min(100, Math.floor(limit || 6)));
+    if (!Number.isFinite(limit) || limit <= 0) return this.getStatus();
+    this.maxConsecutiveMessages = Math.max(1, Math.min(100, Math.floor(limit)));
     const status = this.getStatus();
     this.callbacks.onStatusChange?.(status);
     return status;

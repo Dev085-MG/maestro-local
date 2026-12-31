@@ -149,7 +149,12 @@ export async function runIpcBrokerTests() {
       { id: 'e-1', source: 'n-claude', target: 'n-codex' },
     ];
     broker.syncGraph(nodes, edges);
+    assert.equal(broker.setMaxConsecutive(150).maxConsecutiveMessages, 100);
+    assert.equal(broker.setMaxConsecutive(0.5).maxConsecutiveMessages, 1);
     broker.setMaxConsecutive(2);
+    for (const invalid of [NaN, Infinity, -Infinity, 0, -1]) {
+      assert.equal(broker.setMaxConsecutive(invalid).maxConsecutiveMessages, 2);
+    }
 
     const claudeEnv = {
       MAESTRO_IPC: broker.ipcPath,

@@ -57,19 +57,33 @@ function nextUniqueLabel(agentName: string, existing: any[]): string {
   return `${base}-${i}`;
 }
 
-function countPeers(nodeId: string, edges: Edge[]): number {
+function terminalIdSet(nodes: Array<{ id: string; type?: string | null }>): Set<string> {
+  return new Set(
+    nodes.filter(n => !n.type || n.type === 'terminal').map(n => n.id)
+  );
+}
+
+function countPeers(
+  nodeId: string,
+  edges: Edge[],
+  terminalIds?: ReadonlySet<string>
+): number {
   const peers = new Set<string>();
   for (const e of edges) {
     if (e.source === nodeId && e.target !== nodeId) peers.add(e.target);
     if (e.target === nodeId && e.source !== nodeId) peers.add(e.source);
   }
-  return peers.size;
+  if (!terminalIds) return peers.size;
+  let count = 0;
+  for (const id of peers) if (terminalIds.has(id)) count += 1;
+  return count;
 }
 
 function peerLabelsFor(
   nodeId: string,
   byId: Map<string, string>,
-  edges: Edge[]
+  edges: Edge[],
+  terminalIds?: ReadonlySet<string>
 ): string[] {
   const seen = new Set<string>();
   const labels: string[] = [];
@@ -81,11 +95,17 @@ function peerLabelsFor(
           ? e.source
           : null;
     if (!peerId || seen.has(peerId)) continue;
+    if (terminalIds && !terminalIds.has(peerId)) continue;
     seen.add(peerId);
     const label = byId.get(peerId);
     if (label) labels.push(label);
   }
   return labels;
+}
+
+function isTypingTarget(e: KeyboardEvent): boolean {
+  const target = e.target as HTMLElement | null;
+  return !!target?.closest?.('.xterm, input, textarea, select, [contenteditable]');
 }
 
 function toPersistedNodes(nodes: any[]): PersistedNode[] {
@@ -154,7 +174,8 @@ export function App() {
     disableDrawMode,
     startDrawing,
     updateDrawing,
-    endDrawing
+    endDrawing,
+    previewPath
   } = useDrawMode();
 
   const [agents, setAgents] = useState<AgentStatus[]>([]);
@@ -209,7 +230,7 @@ export function App() {
       } else if (e.ctrlKey && e.key === ',') {
         e.preventDefault();
         setShowPrefs(prev => !prev);
-      } else if (e.ctrlKey && e.key === 'd') {
+      } else if (e.ctrlKey && e.key === 'd' && !isTypingTarget(e)) {
         e.preventDefault();
         if (drawMode) disableDrawMode();
         else enableDrawMode();
@@ -233,12 +254,8 @@ export function App() {
   }, [setNodes]);
 
   const handleChangeCwd = useCallback(async (nodeId: string) => {
-    let currentCwd = defaultCwdRef.current;
-    setNodes(curr => {
-      const found = curr.find(n => n.id === nodeId);
-      if (found) currentCwd = found.data.cwd;
-      return curr;
-    });
+    const found = nodesRef.current.find(n => n.id === nodeId);
+    const currentCwd = found?.data?.cwd || defaultCwdRef.current;
     const picked = await window.maestro.pickFolder(currentCwd);
     if (!picked) return;
     setNodes(curr => curr.map(n => (n.id === nodeId ? { ...n, data: { ...n.data, cwd: picked } } : n)));
@@ -280,7 +297,7 @@ export function App() {
   }, [setNodes, setEdges]);
 
   const buildFlowNode = useCallback(
-    (p: PersistedNode, edgeList: Edge[], labelById?: Map<string, string>): any => {
+    (p: PersistedNode, edgeList: Edge[], labelById?: Map<string, string>, terminalIds?: ReadonlySet<string>): any => {
       const base = {
         id: p.id,
         type: p.type || 'terminal',
@@ -303,11 +320,15 @@ export function App() {
       if (p.type === 'shape') {
         return {
           ...base,
+          width: p.width,
+          height: p.height,
           data: {
             path: (p.data as ShapeData)?.path || '',
             color: (p.data as ShapeData)?.color || '#8b5cf6',
             strokeWidth: (p.data as ShapeData)?.strokeWidth || 2,
             fill: (p.data as ShapeData)?.fill || 'none',
+            width: p.width,
+            height: p.height,
           },
         };
       }
@@ -320,8 +341,8 @@ export function App() {
           agentName: p.agentName,
           commandOverride: p.commandOverride,
           cwd: p.cwd,
-          peerCount: countPeers(p.id, edgeList),
-          peerLabels: labelById ? peerLabelsFor(p.id, labelById, edgeList) : [],
+          peerCount: countPeers(p.id, edgeList, terminalIds),
+          peerLabels: labelById ? peerLabelsFor(p.id, labelById, edgeList, terminalIds) : [],
           onRename: handleRename,
           onChangeCwd: handleChangeCwd,
           onChangeCommand: handleChangeCommand,
@@ -354,7 +375,9 @@ export function App() {
         sourceHandle: e.sourceHandle ?? undefined, targetHandle: e.targetHandle ?? undefined,
       }));
       const labelById = new Map(workspace.nodes.map(n => [n.id, n.label]));
-      const flowNodes = workspace.nodes.map(n => buildFlowNode(n, flowEdges, labelById));
+      const flowNodes = workspace.nodes.map(n =>
+        buildFlowNode(n, flowEdges, labelById, terminalIdSet(workspace.nodes))
+      );
 
       setNodes(flowNodes);
       setEdges(flowEdges);
@@ -395,11 +418,12 @@ export function App() {
     if (!canvasReady) return;
     setNodes(curr => {
       const byId = new Map(curr.map(n => [n.id, n.data.label]));
+      const terminalIds = terminalIdSet(curr);
       let changed = false;
       const nextNodes = curr.map(n => {
         if (n.type !== 'terminal') return n;
-        const nextCount = countPeers(n.id, edges);
-        const nextLabels = peerLabelsFor(n.id, byId, edges);
+        const nextCount = countPeers(n.id, edges, terminalIds);
+        const nextLabels = peerLabelsFor(n.id, byId, edges, terminalIds);
         const sameLabels = n.data.peerLabels.length === nextLabels.length && n.data.peerLabels.every((l: string, i: number) => l === nextLabels[i]);
         if (n.data.peerCount === nextCount && sameLabels) return n;
         changed = true;
@@ -442,7 +466,7 @@ export function App() {
       id, label, agentName, cwd: nodes[nodes.length - 1]?.data.cwd || defaultCwdRef.current || '',
       x: 100 + Math.random() * 200, y: 100 + Math.random() * 200, width: 540, height: 360, type: 'terminal',
     };
-    setNodes(curr => [...curr, buildFlowNode(persisted, edges, new Map(nodes.map(n => [n.id, n.data.label])))]);
+    setNodes(curr => [...curr, buildFlowNode(persisted, edges, new Map(nodes.map(n => [n.id, n.data.label])), terminalIdSet([...nodes, persisted]))]);
   }, [installedAgents, selectedAgent, nodes, edges, buildFlowNode, setNodes]);
 
   const handleAddNote = useCallback(() => {
@@ -456,11 +480,17 @@ export function App() {
   }, [nodes, edges, buildFlowNode, setNodes]);
 
   const handleArrangeGrid = useCallback(() => {
-    if (nodes.length === 0) return;
-    const cols = Math.ceil(Math.sqrt(nodes.length));
-    const cellW = Math.max(...nodes.map(n => (typeof n.style?.width === 'number' ? n.style.width : n.measured?.width) || 540)) + 32;
-    const cellH = Math.max(...nodes.map(n => (typeof n.style?.height === 'number' ? n.style.height : n.measured?.height) || 360)) + 32;
-    setNodes(curr => curr.map((n, i) => ({ ...n, position: { x: 50 + (i % cols) * cellW, y: 50 + Math.floor(i / cols) * cellH } })));
+    const layoutNodes = nodes.filter(n => n.type !== 'shape');
+    if (layoutNodes.length === 0) return;
+    const cols = Math.ceil(Math.sqrt(layoutNodes.length));
+    const cellW = Math.max(...layoutNodes.map(n => (typeof n.style?.width === 'number' ? n.style.width : n.measured?.width) || 540)) + 32;
+    const cellH = Math.max(...layoutNodes.map(n => (typeof n.style?.height === 'number' ? n.style.height : n.measured?.height) || 360)) + 32;
+    const indexById = new Map(layoutNodes.map((n, i) => [n.id, i]));
+    setNodes(curr => curr.map(n => {
+      const i = indexById.get(n.id);
+      if (i === undefined) return n;
+      return { ...n, position: { x: 50 + (i % cols) * cellW, y: 50 + Math.floor(i / cols) * cellH } };
+    }));
     requestAnimationFrame(() => rfRef.current?.fitView({ padding: 0.08, duration: 250 }));
     showToast('Terminais organizados em grade.');
   }, [nodes, setNodes, showToast]);
@@ -477,7 +507,9 @@ export function App() {
         targetHandle: e.targetHandle ?? undefined,
       }));
       const labelById = new Map(ws.nodes.map(n => [n.id, n.label]));
-      const flowNodes = ws.nodes.map(n => buildFlowNode(n, flowEdges, labelById));
+      const flowNodes = ws.nodes.map(n =>
+        buildFlowNode(n, flowEdges, labelById, terminalIdSet(ws.nodes))
+      );
       setNodes(flowNodes);
       setEdges(flowEdges);
       setInitialViewport(ws.viewport);
@@ -491,7 +523,7 @@ export function App() {
   // Keyboard shortcuts Ctrl+1..9
   useEffect(() => {
     const handleKeyDown = async (e: KeyboardEvent) => {
-      if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey) {
+      if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && !isTypingTarget(e)) {
         const num = parseInt(e.key, 10);
         if (num >= 1 && num <= 9) {
           e.preventDefault();
@@ -539,7 +571,8 @@ export function App() {
   }, [showToast]);
 
   const handleCanvasMouseDown = useCallback((e: React.MouseEvent) => {
-    if (!drawMode || !rfRef.current) return;
+    if (!drawMode || e.button !== 0 || !rfRef.current) return;
+    if ((e.target as HTMLElement | null)?.closest('.canvas-bottom-dock, .react-flow__controls')) return;
     const pos = rfRef.current.screenToFlowPosition({ x: e.clientX, y: e.clientY });
     startDrawing(pos.x, pos.y);
   }, [drawMode, startDrawing]);
@@ -550,22 +583,27 @@ export function App() {
     updateDrawing(pos.x, pos.y);
   }, [drawMode, updateDrawing]);
 
-  const handleCanvasMouseUp = useCallback(() => {
+  const finishStroke = useCallback(() => {
+    const finished = endDrawing();
+    if (!finished) return;
+    const id = `shape-${Date.now()}`;
+    const persisted: PersistedNode = {
+      id, label: 'Shape', agentName: '', cwd: '',
+      x: finished.x, y: finished.y,
+      width: finished.width, height: finished.height,
+      type: 'shape', data: finished.shapeData,
+    };
+    setNodes(curr => [...curr, buildFlowNode(persisted, edges)]);
+    // Draw mode stays active until the user exits it (button, Ctrl+D or Esc).
+  }, [endDrawing, edges, buildFlowNode, setNodes]);
+
+  // Listen on window so releasing the mouse outside the canvas still ends the stroke.
+  useEffect(() => {
     if (!drawMode) return;
-    const shapeData = endDrawing();
-    if (shapeData) {
-      const id = `shape-${Date.now()}`;
-      // Calculate bounding box for the shape
-      // For simplicity, we'll place it at the first point
-      const persisted: PersistedNode = {
-        id, label: 'Shape', agentName: '', cwd: '',
-        x: 0, y: 0, width: 10000, height: 10000, // Large bounds for custom paths
-        type: 'shape', data: shapeData,
-      };
-      setNodes(curr => [...curr, buildFlowNode(persisted, edges)]);
-      // Draw mode stays active until the user exits it (button, Ctrl+D or Esc).
-    }
-  }, [drawMode, endDrawing, edges, buildFlowNode, setNodes]);
+    const onMouseUp = () => finishStroke();
+    window.addEventListener('mouseup', onMouseUp);
+    return () => window.removeEventListener('mouseup', onMouseUp);
+  }, [drawMode, finishStroke]);
 
   const toolbarContent = (
     <div className="toolbar-group">
@@ -594,7 +632,7 @@ export function App() {
     >
       <MainArea>
         <div className="workspace-area">
-          <div className={`canvas-wrap ${drawMode ? 'draw-mode' : ''}`} onMouseDown={handleCanvasMouseDown} onMouseMove={handleCanvasMouseMove} onMouseUp={handleCanvasMouseUp}>
+          <div className={`canvas-wrap ${drawMode ? 'draw-mode' : ''}`} onMouseDown={handleCanvasMouseDown} onMouseMove={handleCanvasMouseMove}>
             {loaded && (
               <CanvasComponent
                 nodes={nodes} edges={edges} renderedEdges={renderedEdges} loaded={loaded}
@@ -607,6 +645,8 @@ export function App() {
                 showMinimap={preferences.showMinimap}
                 onToggleMinimap={() => savePreferences({ showMinimap: !preferences.showMinimap })}
                 onHideZoomOverlay={() => savePreferences({ showZoomOverlay: false })}
+                drawMode={drawMode}
+                drawPreviewPath={previewPath}
               />
             )}
           </div>

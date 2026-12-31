@@ -298,3 +298,18 @@
   outline: none;
 }
 
+/* Shape nodes must never block clicks/drags on nodes underneath: only the stroke itself is hit-testable */
+.react-flow__node-shape {
+  pointer-events: none;
+}
+.react-flow__node-shape .shape-node,
+.react-flow__node-shape svg {
+  pointer-events: none;
+}
+.react-flow__node-shape .shape-path {
+  pointer-events: stroke;
+}
+.react-flow__node-shape .react-flow__handle {
+  pointer-events: all;
+}
+

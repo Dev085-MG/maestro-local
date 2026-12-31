@@ -83,6 +83,15 @@ async function testGuard() {
 export async function runMainHardeningTests() {
   testFileRotation();
   testThrowingSink();
+  let calls = 0;
+  const handler = (_event: string) => ++calls;
+  const validateSender = (event: string) => event === 'main';
+  const invoke = guardedHandler('value', handler, null, validateSender);
+  const invokeResult = guardedResultHandler('result', handler, null, validateSender);
+  await assert.rejects(invoke('subframe'), /Unauthorized IPC sender/);
+  assert.deepEqual(await invokeResult('subframe'), { ok: false, error: 'Unauthorized IPC sender' });
+  assert.equal(calls, 0);
+  assert.equal(await invoke('main'), 1);
   await testGuard();
   console.log('  [ok] mainHardening.test.ts');
 }

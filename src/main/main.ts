@@ -1,6 +1,7 @@
 import { app, BrowserWindow, dialog, ipcMain, shell } from 'electron';
 import fs from 'fs';
 import path from 'path';
+import { pathToFileURL } from 'node:url';
 import os from 'os';
 import crypto from 'crypto';
 import type {
@@ -93,6 +94,11 @@ const MAX_LOG_BYTES = 5 * 1024 * 1024;
 
 type IpcHandler = Parameters<typeof ipcMain.handle>[1];
 
+function validateSender(event: Electron.IpcMainInvokeEvent | Electron.IpcMainEvent): boolean {
+  return win !== null && !win.isDestroyed() &&
+    event.sender === win.webContents && event.senderFrame === win.webContents.mainFrame;
+}
+
 /**
  * Envolve handlers IPC de valor/void: registra exceções no logger e relança
  * para que Electron rejeite a Promise no renderer (preservando try/catch e MaestroAPI).
@@ -102,7 +108,7 @@ function safeHandle(
   handler: IpcHandler,
   timeoutMs?: number | null
 ): void {
-  ipcMain.handle(channel, guardedHandler(channel, handler, timeoutMs));
+  ipcMain.handle(channel, guardedHandler(channel, handler, timeoutMs, validateSender));
 }
 
 /**
@@ -113,7 +119,7 @@ function safeResultHandle(
   handler: IpcHandler,
   timeoutMs?: number | null
 ): void {
-  ipcMain.handle(channel, guardedResultHandler(channel, handler, timeoutMs));
+  ipcMain.handle(channel, guardedResultHandler(channel, handler, timeoutMs, validateSender));
 }
 
 function createWindow(): void {
@@ -133,6 +139,16 @@ function createWindow(): void {
   });
 
   const htmlPath = path.join(__dirname, '..', 'renderer', 'index.html');
+  const indexUrl = pathToFileURL(htmlPath).href;
+  win.webContents.on('will-navigate', event => {
+    if (event.url === indexUrl) return;
+    event.preventDefault();
+    logger.warn('Blocked renderer navigation');
+  });
+  win.webContents.setWindowOpenHandler(() => {
+    logger.warn('Blocked renderer window.open');
+    return { action: 'deny' };
+  });
   win.webContents.on('did-fail-load', (_event, errorCode, errorDescription, validatedURL, isMainFrame) => {
     logger.error('Renderer navigation failed', { errorCode, errorDescription, validatedURL, isMainFrame });
   });
@@ -298,7 +314,8 @@ async function bootstrap(): Promise<void> {
 
   safeHandle('pty:kill', (_e, nodeId: string) => ptyManager!.kill(nodeId));
 
-  ipcMain.on('pty:input', (_e, nodeId: string, data: string) => {
+  ipcMain.on('pty:input', (event, nodeId: string, data: string) => {
+    if (!validateSender(event)) return;
     try {
       broker!.resetConsecutiveCount();
       ptyManager!.writeRaw(nodeId, data);
@@ -307,7 +324,8 @@ async function bootstrap(): Promise<void> {
     }
   });
 
-  ipcMain.on('pty:resize', (_e, nodeId: string, cols: number, rows: number) => {
+  ipcMain.on('pty:resize', (event, nodeId: string, cols: number, rows: number) => {
+    if (!validateSender(event)) return;
     try {
       ptyManager!.resize(nodeId, cols, rows);
     } catch (err: any) {
