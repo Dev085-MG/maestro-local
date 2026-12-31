@@ -603,6 +603,10 @@ export function App() {
                 onEdgeDoubleClick={(_e, edge) => setEdges(curr => curr.filter(item => item.id !== edge.id))}
                 onInit={instance => { rfRef.current = instance; }}
                 onMoveEnd={(_e, vp) => { viewportRef.current = vp; }}
+                showZoomOverlay={preferences.showZoomOverlay}
+                showMinimap={preferences.showMinimap}
+                onToggleMinimap={() => savePreferences({ showMinimap: !preferences.showMinimap })}
+                onHideZoomOverlay={() => savePreferences({ showZoomOverlay: false })}
               />
             )}
           </div>
@@ -620,7 +624,7 @@ export function App() {
         </div>
       </MainArea>
 
-      <PreferencesModal isOpen={showPrefs} onClose={() => setShowPrefs(false)} onSave={savePreferences} initialTheme={preferences.theme} />
+      <PreferencesModal isOpen={showPrefs} onClose={() => setShowPrefs(false)} onSave={savePreferences} initialTheme={preferences.theme} initialPreferences={preferences} />
       <ShortcutsModal isOpen={showShortcuts} onClose={() => setShowShortcuts(false)} />
       <OnboardingModal isOpen={showOnboarding} onDismiss={() => { setShowOnboarding(false); markOnboardingSeen(); }} />
 

@@ -43,6 +43,14 @@ export interface CanvasComponentProps {
   onMoveEnd?: (event: unknown, viewport: Viewport) => void;
   /** Ref opcional compartilhada com o App (para ações externas). */
   rfRef?: React.MutableRefObject<ReactFlowInstance<TerminalFlowNode, Edge> | null>;
+  /** Exibe a pílula de controle de zoom no canto inferior direito. */
+  showZoomOverlay?: boolean;
+  /** Exibe o minimapa do canvas. */
+  showMinimap?: boolean;
+  /** Alterna a visibilidade do minimapa. */
+  onToggleMinimap?: () => void;
+  /** Oculta a pílula de zoom (pode ser reativada em Preferências). */
+  onHideZoomOverlay?: () => void;
 }
 
 export function CanvasComponent({
@@ -59,6 +67,10 @@ export function CanvasComponent({
   onInit,
   onMoveEnd,
   rfRef,
+  showZoomOverlay = true,
+  showMinimap = false,
+  onToggleMinimap,
+  onHideZoomOverlay,
 }: CanvasComponentProps) {
   const internalRfRef = useRef<ReactFlowInstance<TerminalFlowNode, Edge> | null>(null);
   const finalRfRef = rfRef ?? internalRfRef;
@@ -130,31 +142,60 @@ export function CanvasComponent({
       >
         <Background gap={22} size={1} color="#242937" />
         <Controls showInteractive={false} position="bottom-left" />
-        <MiniMap
-          nodeColor={minimapNodeColor}
-          nodeStrokeColor={(node: Node) => (node.selected ? '#8b7bff' : '#2e3546')}
-          nodeBorderRadius={6}
-          maskColor="rgba(15, 17, 22, 0.6)"
-          pannable
-          zoomable
-          position="bottom-right"
-        />
+        {showMinimap && (
+          <MiniMap
+            nodeColor={minimapNodeColor}
+            nodeStrokeColor={(node: Node) => (node.selected ? '#8b7bff' : '#2e3546')}
+            nodeBorderRadius={6}
+            maskColor="rgba(15, 17, 22, 0.6)"
+            pannable
+            zoomable
+            position="bottom-right"
+          />
+        )}
       </ReactFlow>
 
-      {/* Zoom % + botões de controle */}
-      <div className="canvas-zoom-display">
-        <span className="zoom-label">{Math.round(zoomLevel * 100)}%</span>
-        <div className="zoom-buttons">
-          <button type="button" className="zoom-btn" onClick={handleZoomOut} title="Reduzir zoom">
-            −
+      {/* Dock discreto no canto inferior direito (estilo Maestri original): toggle minimapa + pílula de zoom */}
+      <div className="canvas-bottom-dock">
+        {onToggleMinimap && (
+          <button
+            type="button"
+            className={`dock-icon-btn${showMinimap ? ' active' : ''}`}
+            onClick={onToggleMinimap}
+            aria-pressed={showMinimap}
+            title={showMinimap ? 'Ocultar minimapa' : 'Mostrar minimapa'}
+          >
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+              <polygon points="3 6 9 3 15 6 21 3 21 18 15 21 9 18 3 21" />
+              <line x1="9" y1="3" x2="9" y2="18" />
+              <line x1="15" y1="6" x2="15" y2="21" />
+            </svg>
           </button>
-          <button type="button" className="zoom-btn fit" onClick={handleFitView} title="Ajustar visualização">
-            Fit
-          </button>
-          <button type="button" className="zoom-btn" onClick={handleZoomIn} title="Aumentar zoom">
-            +
-          </button>
-        </div>
+        )}
+        {showZoomOverlay && (
+          <div className="canvas-zoom-pill">
+            <button type="button" className="zoom-pill-btn" onClick={handleZoomOut} title="Reduzir zoom">
+              −
+            </button>
+            <button type="button" className="zoom-pill-label" onClick={handleFitView} title="Ajustar visualização (Fit)">
+              {Math.round(zoomLevel * 100)}%
+            </button>
+            <button type="button" className="zoom-pill-btn" onClick={handleZoomIn} title="Aumentar zoom">
+              +
+            </button>
+            {onHideZoomOverlay && (
+              <button
+                type="button"
+                className="zoom-pill-btn zoom-pill-close"
+                onClick={onHideZoomOverlay}
+                title="Ocultar controle de zoom (reative em Preferências)"
+                aria-label="Ocultar controle de zoom"
+              >
+                ×
+              </button>
+            )}
+          </div>
+        )}
       </div>
     </div>
   );

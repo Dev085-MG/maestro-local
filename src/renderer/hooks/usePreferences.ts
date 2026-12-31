@@ -19,14 +19,18 @@ const STORAGE_KEYS = {
   ONBOARDING: 'maestro-onboarding-seen',
 };
 
+const DEFAULT_PREFERENCES: PreferencesData = {
+  theme: 'dark',
+  compactLayout: false,
+  autoSave: true,
+  showTips: true,
+  showZoomOverlay: true,
+  showMinimap: false,
+};
+
 export function usePreferences(): UsePreferencesReturn {
   const [theme, setThemeState] = useState<ThemeConfig>(THEME_DEFAULTS.dark);
-  const [preferences, setPreferencesState] = useState<PreferencesData>({
-    theme: 'dark',
-    compactLayout: false,
-    autoSave: true,
-    showTips: true,
-  });
+  const [preferences, setPreferencesState] = useState<PreferencesData>(DEFAULT_PREFERENCES);
   const [hasSeenOnboarding, setHasSeenOnboarding] = useState(false);
 
   // Load from localStorage on mount
@@ -53,7 +57,7 @@ export function usePreferences(): UsePreferencesReturn {
     if (savedPrefs) {
       try {
         const prefs = JSON.parse(savedPrefs);
-        setPreferencesState(prefs);
+        setPreferencesState({ ...DEFAULT_PREFERENCES, ...prefs });
       } catch (e) {
         console.error('Failed to parse preferences:', e);
       }

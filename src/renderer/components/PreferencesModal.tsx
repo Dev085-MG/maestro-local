@@ -7,6 +7,7 @@ export interface PreferencesModalProps {
   onSave?: (prefs: PreferencesData) => void;
   initialTheme?: string;
   initialCustomColors?: Partial<CustomColors>;
+  initialPreferences?: Partial<PreferencesData>;
 }
 
 export interface CustomColors {
@@ -24,6 +25,8 @@ export interface PreferencesData {
   compactLayout: boolean;
   autoSave: boolean;
   showTips: boolean;
+  showZoomOverlay: boolean;
+  showMinimap: boolean;
 }
 
 const initialCustomColors: CustomColors = {
@@ -41,6 +44,7 @@ export const PreferencesModal = memo(function PreferencesModal({
   onSave,
   initialTheme = 'dark',
   initialCustomColors: initialCustom = {},
+  initialPreferences,
 }: PreferencesModalProps) {
   const [theme, setTheme] = useState<'dark' | 'light' | 'high-contrast' | 'custom'>(
     initialTheme as any
@@ -49,23 +53,27 @@ export const PreferencesModal = memo(function PreferencesModal({
     ...initialCustomColors,
     ...initialCustom,
   });
-  const [compactLayout, setCompactLayout] = useState(false);
-  const [autoSave, setAutoSave] = useState(true);
-  const [showTips, setShowTips] = useState(true);
+  const [compactLayout, setCompactLayout] = useState(initialPreferences?.compactLayout ?? false);
+  const [autoSave, setAutoSave] = useState(initialPreferences?.autoSave ?? true);
+  const [showTips, setShowTips] = useState(initialPreferences?.showTips ?? true);
+  const [showZoomOverlay, setShowZoomOverlay] = useState(initialPreferences?.showZoomOverlay ?? true);
+  const [showMinimap, setShowMinimap] = useState(initialPreferences?.showMinimap ?? false);
 
-  // Persist theme state when modal opens
+  // Sync current persisted preferences when modal opens
   useEffect(() => {
     if (isOpen) {
-      setTheme(initialTheme as any);
+      setTheme((initialPreferences?.theme ?? initialTheme) as any);
       setCustomColors({
         ...initialCustomColors,
         ...initialCustom,
       });
-      setCompactLayout(false);
-      setAutoSave(true);
-      setShowTips(true);
+      setCompactLayout(initialPreferences?.compactLayout ?? false);
+      setAutoSave(initialPreferences?.autoSave ?? true);
+      setShowTips(initialPreferences?.showTips ?? true);
+      setShowZoomOverlay(initialPreferences?.showZoomOverlay ?? true);
+      setShowMinimap(initialPreferences?.showMinimap ?? false);
     }
-  }, [isOpen, initialTheme, initialCustom]);
+  }, [isOpen, initialTheme, initialCustom, initialPreferences]);
 
   const handleThemeChange = (newTheme: ThemeConfig) => {
     if (newTheme.id === 'custom') {
@@ -94,6 +102,8 @@ export const PreferencesModal = memo(function PreferencesModal({
       compactLayout,
       autoSave,
       showTips,
+      showZoomOverlay,
+      showMinimap,
     };
     onSave?.(prefs);
     onClose();
@@ -214,6 +224,36 @@ export const PreferencesModal = memo(function PreferencesModal({
                   type="checkbox"
                   checked={showTips}
                   onChange={(e) => setShowTips(e.target.checked)}
+                />
+                <span className="slider" />
+              </label>
+            </div>
+
+            <div className="pref-option-row">
+              <div>
+                <div className="pref-option-label">Mostrar controle de zoom</div>
+                <div className="pref-option-desc">Exibir pílula de zoom no canto inferior direito</div>
+              </div>
+              <label className="toggle-switch">
+                <input
+                  type="checkbox"
+                  checked={showZoomOverlay}
+                  onChange={(e) => setShowZoomOverlay(e.target.checked)}
+                />
+                <span className="slider" />
+              </label>
+            </div>
+
+            <div className="pref-option-row">
+              <div>
+                <div className="pref-option-label">Mostrar minimapa</div>
+                <div className="pref-option-desc">Exibir miniatura de navegação do canvas</div>
+              </div>
+              <label className="toggle-switch">
+                <input
+                  type="checkbox"
+                  checked={showMinimap}
+                  onChange={(e) => setShowMinimap(e.target.checked)}
                 />
                 <span className="slider" />
               </label>
