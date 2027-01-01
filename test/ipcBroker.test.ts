@@ -297,7 +297,12 @@ export async function runIpcBrokerTests() {
 
     // Raw-socket cases against a strict per-node-token broker.
     const queueEvents: string[] = [];
+    const portalCalls: string[] = [];
     const strictBroker = new IpcBroker({
+      onPortalCommand: async (id, command, args) => {
+        portalCalls.push(id);
+        return { ok: true, data: { command, args } };
+      },
       strictPerNodeTokens: true,
       deliver: async (targetNodeId, text) => {
         const seq = /seq-\d/.exec(text)?.[0];
@@ -384,6 +389,24 @@ export async function runIpcBrokerTests() {
         'start:seq-2', 'end:seq-2',
         'start:seq-3', 'end:seq-3',
       ]);
+
+      const portal = { ...strictNodes[0], type: 'portal' as const, id: 'browser', label: 'Navegador' };
+      strictBroker.syncGraph([...strictNodes, portal], [
+        { id: 'agents', source: 's-claude', target: 's-codex' },
+        { id: 'browser-edge', source: portal.id, target: 's-claude' },
+      ]);
+      const list = JSON.parse(await sendLine(strictBroker.ipcPath, strictList('s-claude', claudeToken)));
+      assert.deepEqual(list.portals.map((p: PersistedNode) => p.id), [portal.id]);
+      const request = (fromId: string, token: string) => sendLine(strictBroker.ipcPath, JSON.stringify({
+        action: 'portal', target: portal.label, command: 'snapshot', args: [], fromId, token,
+      })).then(line => JSON.parse(line));
+      assert.deepEqual(await request('s-claude', claudeToken), { ok: true, data: { command: 'snapshot', args: [] } });
+      assert.equal((await request('s-codex', strictBroker.getTokenForNode('s-codex'))).ok, false);
+      assert.equal((await request('s-claude', 'invalid')).ok, false);
+      assert.deepEqual(portalCalls, ['browser']);
+      assert.deepEqual(strictBroker.getPerNodeStats().map(n => [n.nodeId, n.sent, n.received, n.blocked, n.connectedPeers]),
+        [['s-claude', 4, 0, 0, 2], ['s-codex', 0, 3, 1, 1]]);
+      assert.deepEqual(strictBroker.getMessageLog().slice(-2).map(e => e.status), ['delivered', 'blocked']);
 
       // 16. stop() destroys live sockets, refuses new connections, and is idempotent
       const heldSocket = net.createConnection(strictBroker.ipcPath);

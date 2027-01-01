@@ -24,8 +24,11 @@ import type {
   NodeType,
   ShapeData,
   NoteData,
+  PortalData,
+  AgentLimitsReport,
 } from '../shared/types';
 import { TerminalNode, type TerminalFlowNode } from './TerminalNode';
+import { PortalNode } from './PortalNode';
 import { StickyNoteNode, type StickyNoteFlowNode } from './StickyNoteNode';
 import { ShapeNode } from './components/ShapeNode';
 import { PreferencesModal } from './components/PreferencesModal';
@@ -37,6 +40,7 @@ import { CanvasComponent } from './components/CanvasComponent';
 import { PromptComposer } from './components/PromptComposer';
 import { MessageLogDrawer } from './components/MessageLogDrawer';
 import { WorkspaceSidebar } from './components/WorkspaceSidebar';
+import { AgentLimitsDrawer } from './components/AgentLimitsDrawer';
 import { useWorkspace } from './WorkspaceContext';
 import { THEME_DEFAULTS, type ThemeId } from '../shared/config';
 import { ThemeContext, usePreferences } from './hooks/usePreferences';
@@ -48,7 +52,8 @@ import { Toolbar } from './Toolbar';
 const nodeTypes = {
   terminal: TerminalNode,
   note: StickyNoteNode,
-  shape: ShapeNode
+  shape: ShapeNode,
+  portal: PortalNode
 };
 
 function nextUniqueLabel(agentName: string, existing: any[]): string {
@@ -135,6 +140,17 @@ function toPersistedNodes(nodes: any[]): PersistedNode[] {
       };
     }
 
+    if (n.type === 'portal') {
+      return {
+        ...base,
+        data: {
+          url: n.data.url || '',
+          title: n.data.title || '',
+          platform: 'web',
+        } as PortalData,
+      };
+    }
+
     if (n.type === 'shape') {
       return {
         ...base,
@@ -192,6 +208,9 @@ export function App() {
   });
   const [messageLog, setMessageLog] = useState<MessageLogEntry[]>([]);
   const [showLog, setShowLog] = useState(false);
+  const [showLimits, setShowLimits] = useState(false);
+  const [limitsReport, setLimitsReport] = useState<AgentLimitsReport | null>(null);
+  const [limitsLoading, setLimitsLoading] = useState(false);
   const [logQuery, setLogQuery] = useState('');
   const [logStatusFilter, setLogStatusFilter] = useState<string>('all');
   const [activeEdgeIds, setActiveEdgeIds] = useState<Set<string>>(new Set());
@@ -317,10 +336,28 @@ export function App() {
     );
   }, [setNodes]);
 
+  const handlePortalChange = useCallback(
+    (nodeId: string, patch: { url?: string; title?: string }) => {
+      setNodes(curr =>
+        curr.map(n =>
+          n.id === nodeId && n.type === 'portal' ? { ...n, data: { ...n.data, ...patch } } : n
+        )
+      );
+    },
+    [setNodes]
+  );
+
   const handleCloseNode = useCallback(async (nodeId: string) => {
     pushHistory();
     const node = nodesRef.current.find(n => n.id === nodeId);
     if (node?.type === 'terminal') await window.maestro.killPty(nodeId);
+    if (node?.type === 'portal') {
+      try {
+        await window.maestro.unregisterPortalWebContents(nodeId);
+      } catch {
+        // portal já desregistrado no unmount do PortalNode
+      }
+    }
     setNodes(curr => curr.filter(n => n.id !== nodeId));
     setEdges(curr => curr.filter(e => e.source !== nodeId && e.target !== nodeId));
   }, [pushHistory, setNodes, setEdges]);
@@ -342,6 +379,23 @@ export function App() {
             text: (p.data as NoteData)?.text || '',
             color: (p.data as NoteData)?.color || 'yellow',
             onTextChange: handleNoteTextChange,
+          },
+        };
+      }
+
+      if (p.type === 'portal') {
+        return {
+          ...base,
+          dragHandle: '.portal-header',
+          data: {
+            label: p.label,
+            url: (p.data as PortalData)?.url || 'https://example.com',
+            title: (p.data as PortalData)?.title || '',
+            platform: 'web' as const,
+            connectedAgents: labelById ? peerLabelsFor(p.id, labelById, edgeList, terminalIds) : [],
+            onRename: handleRename,
+            onPortalChange: handlePortalChange,
+            onClose: handleCloseNode,
           },
         };
       }
@@ -380,7 +434,7 @@ export function App() {
         },
       };
     },
-    [handleRename, handleChangeCwd, handleChangeCommand, handleInstruct, handleCloseNode, handleNoteTextChange]
+    [handleRename, handleChangeCwd, handleChangeCommand, handleInstruct, handleCloseNode, handleNoteTextChange, handlePortalChange]
   );
 
   useEffect(() => {
@@ -450,9 +504,18 @@ export function App() {
       const terminalIds = terminalIdSet(curr);
       let changed = false;
       const nextNodes = curr.map(n => {
-        if (n.type !== 'terminal') return n;
-        const nextCount = countPeers(n.id, edges, terminalIds);
+        if (n.type !== 'terminal' && n.type !== 'portal') return n;
         const nextLabels = peerLabelsFor(n.id, byId, edges, terminalIds);
+        if (n.type === 'portal') {
+          const current: string[] = n.data.connectedAgents ?? [];
+          const sameAgents =
+            current.length === nextLabels.length &&
+            current.every((l: string, i: number) => l === nextLabels[i]);
+          if (sameAgents) return n;
+          changed = true;
+          return { ...n, data: { ...n.data, connectedAgents: nextLabels } };
+        }
+        const nextCount = countPeers(n.id, edges, terminalIds);
         const sameLabels = n.data.peerLabels.length === nextLabels.length && n.data.peerLabels.every((l: string, i: number) => l === nextLabels[i]);
         if (n.data.peerCount === nextCount && sameLabels) return n;
         changed = true;
@@ -518,6 +581,26 @@ export function App() {
       data: { text: 'Nova nota', color: 'yellow' },
     };
     setNodes(curr => [...curr, buildFlowNode(persisted, edges)]);
+  }, [pushHistory, nodes, edges, buildFlowNode, setNodes]);
+
+  const handleAddPortal = useCallback(() => {
+    pushHistory();
+    const id = `portal-${Date.now()}`;
+    const existing = new Set(
+      nodes.filter(n => n.type === 'portal').map(n => String(n.data.label || '').toLowerCase())
+    );
+    let i = 1;
+    while (existing.has(`portal-${i}`)) i += 1;
+    const persisted: PersistedNode = {
+      id, label: `Portal-${i}`, agentName: '', cwd: '',
+      x: 120 + Math.random() * 160, y: 120 + Math.random() * 120,
+      width: 640, height: 460, type: 'portal',
+      data: { url: 'https://example.com', title: '', platform: 'web' } as PortalData,
+    };
+    setNodes(curr => [
+      ...curr,
+      buildFlowNode(persisted, edges, new Map(nodes.map(n => [n.id, n.data.label])), terminalIdSet(nodes)),
+    ]);
   }, [pushHistory, nodes, edges, buildFlowNode, setNodes]);
 
   const handleArrangeGrid = useCallback(() => {
@@ -693,6 +776,13 @@ export function App() {
       if (node.type === 'terminal') {
         await window.maestro.killPty(node.id);
       }
+      if (node.type === 'portal') {
+        try {
+          await window.maestro.unregisterPortalWebContents(node.id);
+        } catch {
+          // portal já desregistrado no unmount do PortalNode
+        }
+      }
     }
     if (removedNodeIds.size > 0) {
       setNodes(curr => curr.filter(n => !removedNodeIds.has(n.id)));
@@ -752,6 +842,67 @@ export function App() {
     else showToast(res.error || 'Erro ao enviar mensagem ao broker');
   }, [showToast]);
 
+  const refreshLimits = useCallback(async () => {
+    setLimitsLoading(true);
+    try {
+      const report = await window.maestro.getAgentLimits();
+      setLimitsReport(report);
+      if (report?.broker) setBrokerStatus(report.broker);
+    } catch {
+      // mantém o último report conhecido (ex.: main ainda sem coleta local)
+    } finally {
+      setLimitsLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!showLimits) return;
+    void refreshLimits();
+    const timer = setInterval(() => void refreshLimits(), 15000);
+    return () => clearInterval(timer);
+  }, [showLimits, refreshLimits]);
+
+  const toggleLimitsDrawer = useCallback(() => {
+    if (!showLimits) setShowLog(false);
+    setShowLimits(v => !v);
+  }, [showLimits]);
+
+  const toggleLogDrawer = useCallback(() => {
+    if (!showLog) setShowLimits(false);
+    setShowLog(v => !v);
+  }, [showLog]);
+
+  const handleTogglePause = useCallback(async () => {
+    try {
+      const status = await window.maestro.setBrokerPaused(!brokerStatus.paused);
+      setBrokerStatus(status);
+    } catch (err: any) {
+      showToast(err?.message || 'Erro ao alternar pausa do broker');
+    }
+  }, [brokerStatus.paused, showToast]);
+
+  const handleResetCounter = useCallback(async () => {
+    try {
+      const status = await window.maestro.resetBrokerCounter();
+      setBrokerStatus(status);
+    } catch (err: any) {
+      showToast(err?.message || 'Erro ao zerar contador');
+    }
+  }, [showToast]);
+
+  const handleChangeMaxConsecutive = useCallback(async (limit: number) => {
+    try {
+      const status = await window.maestro.setMaxConsecutive(limit);
+      setBrokerStatus(status);
+    } catch (err: any) {
+      showToast(err?.message || 'Erro ao ajustar limite');
+    }
+  }, [showToast]);
+
+  const limitsAtHigh =
+    brokerStatus.maxConsecutiveMessages > 0 &&
+    brokerStatus.consecutiveCount / brokerStatus.maxConsecutiveMessages >= 0.8;
+
   const handleCanvasMouseDown = useCallback((e: React.MouseEvent) => {
     if (!drawMode || e.button !== 0 || !rfRef.current) return;
     if ((e.target as HTMLElement | null)?.closest('.canvas-bottom-dock, .react-flow__controls')) return;
@@ -806,6 +957,7 @@ export function App() {
       <button type="button" className="primary" onClick={() => setShowComposer(true)}>Prompt</button>
       <button type="button" className="primary" onClick={handleAddTerminal}>+ Terminal</button>
       <button type="button" className="note-btn" onClick={handleAddNote}>+ Nota</button>
+      <button type="button" className="note-btn" onClick={handleAddPortal}>+ Navegador</button>
       <button type="button" className={drawMode ? 'active' : ''} onClick={() => drawMode ? disableDrawMode() : enableDrawMode()} title="Modo Desenho (Ctrl+D)">
         {drawMode ? '✏️ Desenho ON' : '✏️ Desenho'}
       </button>
@@ -831,7 +983,16 @@ export function App() {
               {Object.values(THEME_DEFAULTS).map(option => <option key={option.id} value={option.id}>{option.name}</option>)}
             </select>
             <button type="button" onClick={() => setShowPrefs(true)} title="Preferências (Ctrl+,)" aria-label="Preferências">⚙️</button>
-            <button type="button" onClick={() => setShowLog(v => !v)}>Log ({messageLog.length})</button>
+            <button
+              type="button"
+              className={`limits-btn${brokerStatus.paused ? ' paused' : ''}${limitsAtHigh && !brokerStatus.paused ? ' at-limit' : ''}`}
+              onClick={toggleLimitsDrawer}
+              title={brokerStatus.paused ? 'Broker pausado — abrir limites' : 'Limites e cotas dos agentes'}
+              aria-expanded={showLimits}
+            >
+              Limites ({brokerStatus.consecutiveCount}/{brokerStatus.maxConsecutiveMessages})
+            </button>
+            <button type="button" onClick={toggleLogDrawer} aria-expanded={showLog}>Log ({messageLog.length})</button>
           </div>
         </header>
       }
@@ -879,6 +1040,18 @@ export function App() {
               onLogQueryChange={setLogQuery}
               onLogStatusFilterChange={setLogStatusFilter}
               onClose={() => setShowLog(false)}
+            />
+          )}
+          {showLimits && (
+            <AgentLimitsDrawer
+              report={limitsReport}
+              brokerStatus={brokerStatus}
+              loading={limitsLoading}
+              onRefresh={() => void refreshLimits()}
+              onTogglePause={() => void handleTogglePause()}
+              onResetCounter={() => void handleResetCounter()}
+              onChangeMaxConsecutive={(limit: number) => void handleChangeMaxConsecutive(limit)}
+              onClose={() => setShowLimits(false)}
             />
           )}
           {toast && <div className="toast">{toast}</div>}

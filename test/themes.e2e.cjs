@@ -14,6 +14,9 @@ async function run() {
     activeId: 'main', spaces: [{ id: 'default', name: 'Padrao' }],
     workspaces: [{ id: 'main', name: 'Principal', dir: process.cwd(), spaceId: 'default', createdAt: 1, lastModified: 1 }],
   }));
+  ipcMain.handle('limits:snapshot', () => ({ broker, perNodeMessages: [], quotas: [], collectedAt: Date.now() }));
+  ipcMain.handle('portal:register', () => {});
+  ipcMain.handle('portal:unregister', () => {});
   ipcMain.handle('broker:status', () => broker);
   for (const channel of ['agents:list', 'workspace:list', 'broker:getLog']) ipcMain.handle(channel, () => []);
   for (const channel of ['workspace:save', 'broker:syncGraph']) ipcMain.handle(channel, () => {});

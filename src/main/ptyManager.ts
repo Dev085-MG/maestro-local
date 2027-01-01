@@ -86,43 +86,45 @@ export class PtyManager {
         { encoding: 'utf8', mode: 0o600 }
       );
 
-      const enviarJs = path.join(this.binDir, 'enviar.js');
-      const nodeExec = extraEnv.MAESTRO_NODE || process.execPath;
+      for (const tool of ['enviar', 'portal']) {
+        const scriptPath = path.join(this.binDir, tool + '.js');
+        const nodeExec = extraEnv.MAESTRO_NODE || process.execPath;
 
-      if (process.platform === 'win32') {
-        // Copy enviar.js next to ctx.json so the .cmd only references %~dp0.
-        // cmd.exe does not strip a UTF-8 BOM (it breaks "@echo off" as "'´╗┐@echo'"),
-        // so keep line 1 pure ASCII and switch to UTF-8 via chcp 65001 before nodeExec.
-        const localEnviar = path.join(dir, 'enviar.js');
-        fs.copyFileSync(enviarJs, localEnviar);
-        const cmdContent = [
-          '@echo off',
-          'chcp 65001 >nul',
-          'setlocal',
-          'set "ELECTRON_RUN_AS_NODE=1"',
-          `"${escapeCmdPath(nodeExec)}" "%~dp0enviar.js" --config "%~dp0ctx.json" %*`,
-          'exit /b %ERRORLEVEL%',
-          '',
-        ].join('\r\n');
-        fs.writeFileSync(path.join(dir, 'enviar.cmd'), cmdContent, 'utf8');
-      } else {
-        const shContent = [
-          '#!/usr/bin/env sh',
-          'DIR="$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)"',
-          `ELECTRON_RUN_AS_NODE=1 exec ${quotePosixSingle(nodeExec)} ${quotePosixSingle(enviarJs)} --config "$DIR/ctx.json" "$@"`,
-          '',
-        ].join('\n');
-        const shPath = path.join(dir, 'enviar');
-        fs.writeFileSync(shPath, shContent, { encoding: 'utf8', mode: 0o700 });
-        try {
-          fs.chmodSync(shPath, 0o700);
-        } catch (err) {
-          logger.warn('Could not set executable permission on node shim', {
-            operation: 'chmodSync shim',
-            nodeId,
-            path: shPath,
-            error: err instanceof Error ? err.message : String(err),
-          });
+        if (process.platform === 'win32') {
+          // Copy enviar.js next to ctx.json so the .cmd only references %~dp0.
+          // cmd.exe does not strip a UTF-8 BOM (it breaks "@echo off" as "'´╗┐@echo'"),
+          // so keep line 1 pure ASCII and switch to UTF-8 via chcp 65001 before nodeExec.
+          const localScript = path.join(dir, tool + '.js');
+          fs.copyFileSync(scriptPath, localScript);
+          const cmdContent = [
+            '@echo off',
+            'chcp 65001 >nul',
+            'setlocal',
+            'set "ELECTRON_RUN_AS_NODE=1"',
+            `"${escapeCmdPath(nodeExec)}" "%~dp0${tool}.js" --config "%~dp0ctx.json" %*`,
+            'exit /b %ERRORLEVEL%',
+            '',
+          ].join('\r\n');
+          fs.writeFileSync(path.join(dir, tool + '.cmd'), cmdContent, 'utf8');
+        } else {
+          const shContent = [
+            '#!/usr/bin/env sh',
+            'DIR="$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)"',
+            `ELECTRON_RUN_AS_NODE=1 exec ${quotePosixSingle(nodeExec)} ${quotePosixSingle(scriptPath)} --config "$DIR/ctx.json" "$@"`,
+            '',
+          ].join('\n');
+          const shPath = path.join(dir, tool);
+          fs.writeFileSync(shPath, shContent, { encoding: 'utf8', mode: 0o700 });
+          try {
+            fs.chmodSync(shPath, 0o700);
+          } catch (err) {
+            logger.warn('Could not set executable permission on node shim', {
+              operation: 'chmodSync shim',
+              nodeId,
+              path: shPath,
+              error: err instanceof Error ? err.message : String(err),
+            });
+          }
         }
       }
 

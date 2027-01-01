@@ -1,4 +1,6 @@
-import { app, BrowserWindow, dialog, ipcMain, shell } from 'electron';
+import { collectAgentQuotas } from './agentQuota';
+import { isPortalUrl, PortalController } from './portalController';
+import { webContents, app, BrowserWindow, dialog, ipcMain, shell } from 'electron';
 import fs from 'fs';
 import path from 'path';
 import { pathToFileURL } from 'node:url';
@@ -25,6 +27,7 @@ import { detectInstalledAgents } from './launch';
 import { PtyManager } from './ptyManager';
 import { LocalStorage } from './storage';
 
+const portalController = new PortalController();
 let win: BrowserWindow | null = null;
 let broker: IpcBroker | null = null;
 let ptyManager: PtyManager | null = null;
@@ -134,9 +137,21 @@ function createWindow(): void {
       preload: path.join(__dirname, 'preload.js'),
       contextIsolation: true,
       nodeIntegration: false,
+      webviewTag: true,
     },
   });
 
+  win.webContents.on('will-attach-webview', (event, prefs, params) => {
+    if (!isPortalUrl(params.src || 'about:blank')) return event.preventDefault();
+    delete prefs.preload;
+    Object.assign(prefs, { nodeIntegration: false, nodeIntegrationInSubFrames: false, nodeIntegrationInWorker: false,
+      contextIsolation: true, sandbox: true, webSecurity: true, webviewTag: false, allowRunningInsecureContent: false });
+  });
+  win.webContents.on('did-attach-webview', (_event, guest) => {
+    guest.setWindowOpenHandler(() => ({ action: 'deny' }));
+    guest.on('will-frame-navigate', event => { if (!isPortalUrl(event.url)) event.preventDefault(); });
+    guest.on('will-redirect', event => { if (!isPortalUrl(event.url)) event.preventDefault(); });
+  });
   const htmlPath = path.join(__dirname, '..', 'renderer', 'index.html');
   const indexUrl = pathToFileURL(htmlPath).href;
   win.webContents.on('will-navigate', event => {
@@ -172,16 +187,18 @@ async function bootstrap(): Promise<void> {
   const binDir = resolveResourcePath('bin');
   const defaultAgentsPath = resolveResourcePath('agents.json');
   if (process.platform !== 'win32') {
-    const linuxWrapper = path.join(binDir, 'enviar');
-    if (fs.existsSync(linuxWrapper)) {
-      try {
-        fs.chmodSync(linuxWrapper, 0o755);
-      } catch (err) {
-        logger.warn('Could not set executable permission on enviar wrapper', {
-          operation: 'chmodSync enviar wrapper',
-          path: linuxWrapper,
-          error: err instanceof Error ? err.message : String(err),
-        });
+    for (const name of ['enviar', 'portal']) {
+      const linuxWrapper = path.join(binDir, name);
+      if (fs.existsSync(linuxWrapper)) {
+        try {
+          fs.chmodSync(linuxWrapper, 0o755);
+        } catch (err) {
+          logger.warn('Could not set executable permission on CLI wrapper', {
+            operation: 'chmodSync enviar wrapper',
+            path: linuxWrapper,
+            error: err instanceof Error ? err.message : String(err),
+          });
+        }
       }
     }
   }
@@ -211,6 +228,7 @@ async function bootstrap(): Promise<void> {
 
   broker = new IpcBroker({
     strictPerNodeTokens: true,
+    onPortalCommand: (id, command, args) => portalController.execute(id, command, args),
     deliver: (targetNodeId: string, formattedText: string, targetProfile?: AgentProfile) =>
       ptyManager!.deliverText(targetNodeId, formattedText, {
         pasteMode: targetProfile?.pasteMode || 'bracketed',
@@ -242,6 +260,30 @@ async function bootstrap(): Promise<void> {
   }
   activateWorkspace(currentWorkspace);
 
+  let quotaCache: { key: string; at: number; quotas: ReturnType<typeof collectAgentQuotas> } | null = null;
+  safeHandle('limits:snapshot', () => {
+    const names = [
+      ...cachedAgents.map(agent => agent.name),
+      ...currentWorkspace.nodes.filter(n => !n.type || n.type === 'terminal').map(n => n.agentName),
+    ];
+    const key = Array.from(new Set(names)).sort().join('|');
+    const now = Date.now();
+    if (!quotaCache || quotaCache.key !== key || now - quotaCache.at > 10_000) {
+      quotaCache = { key, at: now, quotas: collectAgentQuotas(names) };
+    }
+    return {
+      broker: broker!.getStatus(),
+      perNodeMessages: broker!.getPerNodeStats(),
+      quotas: quotaCache.quotas,
+      collectedAt: now,
+    };
+  });
+  safeHandle('portal:register', (event, nodeId: string, id: number) => {
+    if (typeof nodeId !== 'string' || !nodeId || !Number.isSafeInteger(id) ||
+        webContents.fromId(id)?.hostWebContents !== event.sender) throw new Error('Webview inválido.');
+    portalController.register(nodeId, id);
+  });
+  safeHandle('portal:unregister', (_event, nodeId: string) => portalController.unregister(nodeId));
   safeHandle('agents:list', () => cachedAgents);
 
   safeHandle('agents:reload', () => refreshAgents());
@@ -265,6 +307,8 @@ async function bootstrap(): Promise<void> {
     const state = storage!.switchWorkspace(idOrName, () => {
       const { paused, maxConsecutiveMessages } = broker!.getStatus();
       storage!.saveWorkspace({ ...currentWorkspace, broker: { paused, maxConsecutiveMessages } });
+      portalController.unregisterAll();
+      broker!.resetNodeStats();
       ptyManager!.killAll();
     });
     return activateWorkspace(state);
@@ -275,6 +319,8 @@ async function bootstrap(): Promise<void> {
     const previous = storage!.getCurrentBranch();
     storage!.deleteWorkspace(idOrName);
     if (previous !== storage!.getCurrentBranch()) {
+      portalController.unregisterAll();
+      broker!.resetNodeStats();
       ptyManager!.killAll();
       activateWorkspace(storage!.loadWorkspace());
     }
@@ -353,13 +399,17 @@ async function bootstrap(): Promise<void> {
     if (!node) return { ok: false, error: 'No nao encontrado.' };
     const profile = findProfile(node.agentName);
     const peers = broker!.getConnectedPeers(nodeId);
-    const peerNames = peers.length > 0 ? peers.map(p => p.label).join(', ') : '(nenhum conectado ainda)';
+    const portals = peers.filter(p => p.type === 'portal');
+    const terminals = peers.filter(p => !p.type || p.type === 'terminal');
+    const peerNames = terminals.length > 0 ? terminals.map(p => p.label).join(', ') : '(nenhum conectado ainda)';
     const template =
       profile.initInstruction ||
       `Voce esta no Maestro local como '${node.label}'. Conectados: ${peerNames}. Use no terminal: enviar <destino> "<mensagem>" ou enviar --list.`;
     const instruction = template
       .replace(/\{self\}/g, node.label)
-      .replace(/\{peers\}/g, peerNames);
+      .replace(/\{peers\}/g, peerNames) + (portals.length
+        ? ' Navegadores conectados: ' + portals.map(p => p.label).join(', ') +
+          '. Use portal --list, portal snapshot <portal> e portal click <portal> @e1.' : '');
 
     return ptyManager!.deliverText(nodeId, instruction, {
       pasteMode: profile.pasteMode,
@@ -440,6 +490,7 @@ let quitting = false;
 async function shutdownAndExit(): Promise<void> {
   if (quitting) return;
   quitting = true;
+  portalController.unregisterAll();
   ptyManager?.killAll();
   await broker?.stop();
   app.exit(0);
@@ -453,5 +504,6 @@ app.on('window-all-closed', () => {
 });
 
 app.on('before-quit', () => {
+  portalController.unregisterAll();
   ptyManager?.killAll();
 });

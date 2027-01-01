@@ -7,6 +7,7 @@ import type {
   AgentProfile,
   BrokerStatus,
   MessageLogEntry,
+  NodeMessageStats,
   PersistedEdge,
   PersistedNode,
 } from '../shared/types';
@@ -27,7 +28,14 @@ export type DeliverFn = (
   targetProfile?: AgentProfile
 ) => Promise<{ ok: boolean; error?: string }>;
 
+interface PortalResult { ok: boolean; data?: unknown; error?: string }
+
+function isTerminal(node: PersistedNode): boolean {
+  return !node.type || node.type === 'terminal';
+}
+
 export interface BrokerCallbacks {
+  onPortalCommand?: (targetNodeId: string, command: string, args: string[]) => Promise<PortalResult>;
   deliver: DeliverFn;
   getProfile: (agentName: string) => AgentProfile | undefined;
   onStatusChange?: (status: BrokerStatus) => void;
@@ -63,6 +71,7 @@ export class IpcBroker {
   private paused = false;
   private consecutiveCount = 0;
   private maxConsecutiveMessages = 6;
+  private readonly nodeCounts = new Map<string, Pick<NodeMessageStats, 'sent' | 'received' | 'blocked'>>();
   private messageLog: MessageLogEntry[] = [];
   private callbacks: BrokerCallbacks;
   private readonly strictPerNodeTokens: boolean;
@@ -203,6 +212,14 @@ export class IpcBroker {
       this.nodes.set(n.id, n);
     }
     this.edges = edges.slice();
+    for (const id of this.nodeCounts.keys()) {
+      if (!this.nodes.has(id)) this.nodeCounts.delete(id);
+    }
+    for (const node of nodes) {
+      if (isTerminal(node) && !this.nodeCounts.has(node.id)) {
+        this.nodeCounts.set(node.id, { sent: 0, received: 0, blocked: 0 });
+      }
+    }
   }
 
   getConnectedPeers(nodeId: string): PersistedNode[] {
@@ -263,6 +280,14 @@ export class IpcBroker {
       id: `msg-${Date.now()}-${crypto.randomBytes(3).toString('hex')}`,
       timestamp: Date.now(),
     };
+    const from = this.nodeCounts.get(entry.fromId);
+    const to = entry.toId ? this.nodeCounts.get(entry.toId) : undefined;
+    if (entry.status === 'delivered') {
+      if (from) from.sent++;
+      if (to) to.received++;
+    } else if (from && (entry.status === 'blocked' || entry.status === 'paused')) {
+      from.blocked++;
+    }
     this.messageLog.push(full);
     if (this.messageLog.length > MAX_LOG_ENTRIES) {
       this.messageLog.shift();
@@ -272,7 +297,7 @@ export class IpcBroker {
   }
 
   private resolveTarget(fromId: string, query: string): { node?: PersistedNode; error?: string } {
-    const peers = this.getConnectedPeers(fromId);
+    const peers = this.getConnectedPeers(fromId).filter(isTerminal);
     const normalized = query.trim().toLowerCase();
     if (!normalized) {
       return { error: 'Destino vazio.' };
@@ -337,13 +362,53 @@ export class IpcBroker {
     }
   }
 
+  resetNodeStats(): void {
+    for (const counts of this.nodeCounts.values()) {
+      counts.sent = 0;
+      counts.received = 0;
+      counts.blocked = 0;
+    }
+  }
+
+  getPerNodeStats(): NodeMessageStats[] {
+    return [...this.nodes.values()].filter(isTerminal).map(node => {
+      return { nodeId: node.id, label: node.label, agentName: node.agentName, ...this.nodeCounts.get(node.id)!,
+        connectedPeers: this.getConnectedPeers(node.id).filter(peer => isTerminal(peer) || peer.type === 'portal').length };
+    });
+  }
+
+  private async handlePortal(sender: PersistedNode, req: Record<string, unknown>) {
+    const target = typeof req.target === 'string' ? req.target.trim() : '';
+    const portals = this.getConnectedPeers(sender.id).filter(node => node.type === 'portal');
+    const matches = portals.filter(node => node.label.toLowerCase() === target.toLowerCase());
+    const portal = portals.find(node => node.id === target) ?? (matches.length === 1 ? matches[0] : undefined);
+    const command = typeof req.command === 'string' ? req.command : '';
+    const args: unknown = req.args ?? [];
+    let result: PortalResult;
+    let status: MessageLogEntry['status'] = 'blocked';
+    if (!isTerminal(sender) || !portal) result = { ok: false, error: 'Portal não conectado ou nome ambíguo.' };
+    else if (this.paused) result = { ok: false, error: 'Broker pausado.' };
+    else if (!command || !Array.isArray(args) || !args.every((v): v is string => typeof v === 'string')) {
+      result = { ok: false, error: 'Comando ou argumentos inválidos.' };
+    } else {
+      try {
+        result = await this.callbacks.onPortalCommand?.(portal.id, command, args) ??
+          { ok: false, error: 'Controle de portal indisponível.' };
+      } catch (err) {
+        result = { ok: false, error: err instanceof Error ? err.message : String(err) };
+      }
+      status = result.ok ? 'delivered' : 'error';
+    }
+    this.pushLog({ fromId: sender.id, fromName: sender.label, toId: portal?.id, toName: portal?.label ?? target,
+      text: 'portal ' + command, status, reason: result.error });
+    return result;
+  }
+
   private handleListAction(fromId: string): Record<string, unknown> {
-    const peers = this.getConnectedPeers(fromId).map(p => ({
-      id: p.id,
-      label: p.label,
-      agentName: p.agentName,
-    }));
-    return { ok: true, peers, paused: this.paused };
+    const connected = this.getConnectedPeers(fromId);
+    const describe = (node: PersistedNode) => ({ id: node.id, label: node.label, agentName: node.agentName });
+    return { ok: true, peers: connected.filter(isTerminal).map(describe),
+      portals: connected.filter(node => node.type === 'portal').map(describe), paused: this.paused };
   }
 
   private checkDeliveryBlockers(
@@ -484,6 +549,7 @@ export class IpcBroker {
   }
 
   private async routeRequest(req: Record<string, unknown>, sender: PersistedNode): Promise<Record<string, unknown>> {
+    if (req.action === 'portal') return { ...await this.handlePortal(sender, req) };
     if (req.action === 'list') {
       return this.handleListAction(sender.id);
     }

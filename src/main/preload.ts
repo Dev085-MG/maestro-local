@@ -8,6 +8,9 @@ import type {
 } from '../shared/types';
 
 const api: MaestroAPI = {
+  getAgentLimits: () => ipcRenderer.invoke('limits:snapshot'),
+  registerPortalWebContents: (nodeId, id) => ipcRenderer.invoke('portal:register', nodeId, id),
+  unregisterPortalWebContents: nodeId => ipcRenderer.invoke('portal:unregister', nodeId),
   getAgents: () => ipcRenderer.invoke('agents:list'),
   reloadAgents: () => ipcRenderer.invoke('agents:reload'),
   openDataFolder: () => ipcRenderer.invoke('app:openDataFolder'),

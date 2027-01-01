@@ -25,6 +25,7 @@ export interface NoteData {
 
 export interface PortalData {
   url?: string;
+  title?: string;
   appId?: string;
   platform?: 'web' | 'android' | 'app';
   previewImage?: string;
@@ -138,6 +139,41 @@ export interface BrokerStatus {
   ipcPath: string;
 }
 
+export interface UsageWindow {
+  label: string;
+  usedPercent: number;
+  resetsAt?: number;
+  detail?: string;
+}
+
+export interface AgentQuotaSnapshot {
+  agentName: string;
+  available: boolean;
+  source: string;
+  plan?: string;
+  windows: UsageWindow[];
+  tokensToday?: number;
+  updatedAt?: number;
+  note?: string;
+}
+
+export interface NodeMessageStats {
+  nodeId: string;
+  label: string;
+  agentName: string;
+  sent: number;
+  received: number;
+  blocked: number;
+  connectedPeers: number;
+}
+
+export interface AgentLimitsReport {
+  broker: BrokerStatus;
+  perNodeMessages: NodeMessageStats[];
+  quotas: AgentQuotaSnapshot[];
+  collectedAt: number;
+}
+
 export interface MessageLogEntry {
   id: string;
   timestamp: number;
@@ -208,6 +244,10 @@ export interface MaestroAPI {
   resetBrokerCounter: () => Promise<BrokerStatus>;
   brokerSend: (text: string) => Promise<{ ok: boolean; error?: string }>;
   getMessageLog: () => Promise<MessageLogEntry[]>;
+  getAgentLimits: () => Promise<AgentLimitsReport>;
+
+  registerPortalWebContents: (nodeId: string, webContentsId: number) => Promise<void>;
+  unregisterPortalWebContents: (nodeId: string) => Promise<void>;
 
   onPtyData: (cb: (ev: PtyDataEvent) => void) => () => void;
   onPtyExit: (cb: (ev: PtyExitEvent) => void) => () => void;

@@ -18,6 +18,7 @@ async function main() {
         path.join(__dirname, 'ipcBroker.test.ts'),
         path.join(__dirname, 'ptyManager.test.ts'),
         path.join(__dirname, 'mainHardening.test.ts'),
+        path.join(__dirname, 'agentQuota.test.ts'),
       ],
       outdir: outDir,
       bundle: true,
@@ -33,6 +34,7 @@ async function main() {
     await require(path.join(outDir, 'ipcBroker.test.js')).runIpcBrokerTests();
     await require(path.join(outDir, 'ptyManager.test.js')).runPtyManagerTests();
     await require(path.join(outDir, 'mainHardening.test.js')).runMainHardeningTests();
+    require(path.join(outDir, 'agentQuota.test.js')).runAgentQuotaTests();
     console.log('Todos os testes passaram!');
   } finally {
     fs.rmSync(outDir, { recursive: true, force: true });
